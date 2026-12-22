@@ -1,6 +1,7 @@
 package flags
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -257,6 +258,8 @@ func TestLogLevelFlag(t *testing.T) {
 	err := SetupLogging(cmd.Flags())
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "invalid log level")
+	assert.NotContains(t, err.Error(), "%!")
+	assert.NotNil(t, errors.Unwrap(err))
 }
 
 func TestProcessFlagAliasesSchedAndInterval(t *testing.T) {
