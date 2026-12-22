@@ -254,7 +254,9 @@ func TestLogLevelFlag(t *testing.T) {
 
 	// Test invalid format
 	require.NoError(t, cmd.ParseFlags([]string{`--log-level`, `gossip`}))
-	require.Error(t, SetupLogging(cmd.Flags()))
+	err := SetupLogging(cmd.Flags())
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "invalid log level")
 }
 
 func TestProcessFlagAliasesSchedAndInterval(t *testing.T) {
