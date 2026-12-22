@@ -245,7 +245,7 @@ Environment Variable: WATCHTOWER_DISABLE_CONTAINERS
 
 ## Without updating containers
 Will only monitor for new images, send notifications and invoke
-the [pre-check/post-check hooks](https://mrckndt.github.io/watchtower/lifecycle-hooks/), but will __not__ update the
+the [pre-check/post-check hooks](lifecycle-hooks.md), but will __not__ update the
 containers.
 
 !!! note
@@ -262,7 +262,7 @@ Environment Variable: WATCHTOWER_MONITOR_ONLY
 
 Note that monitor-only can also be specified on a per-container basis with the `com.centurylinklabs.watchtower.monitor-only` label set on those containers.
 
-See [With label taking precedence over arguments](#With-label-taking-precedence-over-arguments) for behavior when both argument and label are set
+See [With label taking precedence over arguments](#with-label-taking-precedence-over-arguments) for behavior when both argument and label are set
 
 ## With label taking precedence over arguments
 
@@ -301,7 +301,7 @@ Environment Variable: WATCHTOWER_NO_PULL
 Note that no-pull can also be specified on a per-container basis with the
 `com.centurylinklabs.watchtower.no-pull` label set on those containers.
 
-See [With label taking precedence over arguments](#With-label-taking-precedence-over-arguments) for behavior when both argument and label are set
+See [With label taking precedence over arguments](#with-label-taking-precedence-over-arguments) for behavior when both argument and label are set
 
 ## Without sending a startup message
 Do not send a message after watchtower started. Otherwise there will be an info-level notification.
@@ -325,7 +325,7 @@ Environment Variable: WATCHTOWER_RUN_ONCE
 
 ## HTTP API Mode
 Runs Watchtower in HTTP API mode, only allowing image updates to be triggered by an HTTP request. 
-For details see [HTTP API](https://mrckndt.github.io/watchtower/http-api-mode).
+For details see [HTTP API](http-api-mode.md).
 
 ```text
             Argument: --http-api-update
@@ -357,7 +357,7 @@ Environment Variable: WATCHTOWER_HTTP_API_PERIODIC_POLLS
 
 ## Filter by scope
 Update containers that have a `com.centurylinklabs.watchtower.scope` label set with the same value as the given argument. 
-This enables [running multiple instances](https://mrckndt.github.io/watchtower/running-multiple-instances).
+This enables [running multiple instances](running-multiple-instances.md).
 
 !!! note "Filter by lack of scope"
     If you want other instances of watchtower to ignore the scoped containers, set this argument to `none`.
