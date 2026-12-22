@@ -213,6 +213,11 @@ func TestFilterByImage(t *testing.T) {
 	assert.True(t, filterMultiple(container))
 	container.AssertExpectations(t)
 
+	container = new(mocks.FilterableContainer)
+	container.On("ImageName").Return("localhost:5000/team/app:1.2")
+	assert.True(t, FilterByImage([]string{"localhost:5000/team/app"}, NoFilter)(container))
+	assert.False(t, FilterByImage([]string{"localhost"}, NoFilter)(container))
+	container.AssertExpectations(t)
 }
 
 func TestBuildFilter(t *testing.T) {
