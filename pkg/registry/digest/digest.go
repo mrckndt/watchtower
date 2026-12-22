@@ -47,7 +47,11 @@ func CompareDigest(container types.Container, registryAuth string) (bool, error)
 	logrus.WithField("remote", digest).Debug("Found a remote digest to compare with")
 
 	for _, dig := range container.ImageInfo().RepoDigests {
-		localDigest := strings.Split(dig, "@")[1]
+		_, localDigest, found := strings.Cut(dig, "@")
+		if !found {
+			logrus.WithField("digest", dig).Debug("Skipping malformed local repo digest")
+			continue
+		}
 		fields := logrus.Fields{"local": localDigest, "remote": digest}
 		logrus.WithFields(fields).Debug("Comparing")
 
@@ -90,8 +94,12 @@ func GetDigest(url string, token string) (string, error) {
 		TLSClientConfig:       &tls.Config{InsecureSkipVerify: true},
 	}
 	client := &http.Client{Transport: tr}
+	defer tr.CloseIdleConnections()
 
-	req, _ := http.NewRequest("HEAD", url, nil)
+	req, err := http.NewRequest("HEAD", url, nil)
+	if err != nil {
+		return "", err
+	}
 	req.Header.Set("User-Agent", meta.UserAgent)
 
 	if token == "" {

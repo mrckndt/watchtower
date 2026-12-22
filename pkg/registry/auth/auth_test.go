@@ -93,6 +93,24 @@ var _ = Describe("the auth module", func() {
 			})
 		})
 
+		It("should preserve the case of realm paths", func() {
+			challenge := `Bearer realm="https://ghcr.io/Token",service="ghcr.io"`
+			imageRef, err := ref.ParseNormalizedNamed("mrckndt/watchtower")
+			Expect(err).NotTo(HaveOccurred())
+			URL, err := auth.GetAuthURL(challenge, imageRef)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(URL.Path).To(Equal("/Token"))
+		})
+
+		It("should return an error for an invalid realm URL", func() {
+			challenge := `bearer realm="https://[::1",service="ghcr.io"`
+			imageRef, err := ref.ParseNormalizedNamed("mrckndt/watchtower")
+			Expect(err).NotTo(HaveOccurred())
+			URL, err := auth.GetAuthURL(challenge, imageRef)
+			Expect(err).To(HaveOccurred())
+			Expect(URL).To(BeNil())
+		})
+
 		When("deriving the auth scope from an image name", func() {
 			It("should prepend official dockerhub images with \"library/\"", func() {
 				Expect(getScopeFromImageAuthURL("registry")).To(Equal("library/registry"))

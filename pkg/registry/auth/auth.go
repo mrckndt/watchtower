@@ -59,7 +59,7 @@ func GetToken(container types.Container, registryAuth string) (string, error) {
 		return fmt.Sprintf("Basic %s", registryAuth), nil
 	}
 	if strings.HasPrefix(challenge, "bearer") {
-		return GetBearerHeader(challenge, normalizedRef, registryAuth)
+		return GetBearerHeader(v, normalizedRef, registryAuth)
 	}
 
 	return "", errors.New("unsupported challenge type from registry")
@@ -103,12 +103,19 @@ func GetBearerHeader(challenge string, imageRef ref.Named, registryAuth string) 
 	if authResponse, err = client.Do(r); err != nil {
 		return "", err
 	}
+	defer func() {
+		if closeErr := authResponse.Body.Close(); closeErr != nil {
+			logrus.WithError(closeErr).Debug("Failed to close registry token response body")
+		}
+	}()
 
-	body, _ := io.ReadAll(authResponse.Body)
+	body, err := io.ReadAll(authResponse.Body)
+	if err != nil {
+		return "", err
+	}
 	tokenResponse := &types.TokenResponse{}
 
-	err = json.Unmarshal(body, tokenResponse)
-	if err != nil {
+	if err = json.Unmarshal(body, tokenResponse); err != nil {
 		return "", err
 	}
 
@@ -117,16 +124,18 @@ func GetBearerHeader(challenge string, imageRef ref.Named, registryAuth string) 
 
 // GetAuthURL from the instructions in the challenge
 func GetAuthURL(challenge string, imageRef ref.Named) (*url.URL, error) {
-	loweredChallenge := strings.ToLower(challenge)
-	raw := strings.TrimPrefix(loweredChallenge, "bearer")
+	raw := strings.TrimSpace(challenge)
+	if len(raw) >= len("bearer") && strings.EqualFold(raw[:len("bearer")], "bearer") {
+		raw = strings.TrimSpace(raw[len("bearer"):])
+	}
 
 	pairs := strings.Split(raw, ",")
 	values := make(map[string]string, len(pairs))
 
 	for _, pair := range pairs {
-		trimmed := strings.Trim(pair, " ")
+		trimmed := strings.TrimSpace(pair)
 		if key, val, ok := strings.Cut(trimmed, "="); ok {
-			values[key] = strings.Trim(val, `"`)
+			values[strings.ToLower(strings.TrimSpace(key))] = strings.Trim(strings.TrimSpace(val), `"`)
 		}
 	}
 	logrus.WithFields(logrus.Fields{
@@ -138,7 +147,10 @@ func GetAuthURL(challenge string, imageRef ref.Named) (*url.URL, error) {
 		return nil, fmt.Errorf("challenge header did not include all values needed to construct an auth url")
 	}
 
-	authURL, _ := url.Parse(values["realm"])
+	authURL, err := url.Parse(values["realm"])
+	if err != nil {
+		return nil, fmt.Errorf("invalid auth realm URL: %w", err)
+	}
 	q := authURL.Query()
 	q.Add("service", values["service"])
 
