@@ -3,11 +3,11 @@ To contribute code changes to this project you will need the following developme
  * [Go](https://golang.org/doc/install)
  * [Docker](https://docs.docker.com/engine/installation/)
  
-As watchtower utilizes go modules for vendor locking, you'll need at least Go 1.11.
-You can check your current version of the go language as follows:
+Watchtower uses Go modules and requires Go 1.27 or newer.
+You can check your current version of Go as follows:
 ```bash
   ~ $ go version
-  go version go1.12.1 darwin/amd64
+  go version go1.27.5 darwin/arm64
 ```
 
 
@@ -26,13 +26,14 @@ go test ./... -v                       # runs tests with verbose output
 ./watchtower                           # runs the application (outside of a container)
 ```
 
-If you dont have it enabled, you'll either have to prefix each command with `GO111MODULE=on` or run `export GO111MODULE=on` before running the commands. [You can read more about modules here.](https://github.com/golang/go/wiki/Modules)
+To build a Watchtower image of your own, use the multi-stage Dockerfile in `dockerfiles/Dockerfile`:
 
-To build a Watchtower image of your own, use the self-contained Dockerfiles. As the main Dockerfile, they can be found in `dockerfiles/`:
-- `dockerfiles/Dockerfile.dev-self-contained` will build an image based on your current local Watchtower files.
-- `dockerfiles/Dockerfile.self-contained` will build an image based on current Watchtower's repository on GitHub.
-
-e.g.:
 ```bash
-sudo docker build . -f dockerfiles/Dockerfile.dev-self-contained -t containrrr/watchtower # to build an image from local files
+docker build . -f dockerfiles/Dockerfile -t ghcr.io/mrckndt/watchtower
+```
+
+Multi-architecture images can be built with Buildx:
+
+```bash
+docker buildx build --platform linux/amd64,linux/386,linux/arm/v6,linux/arm64/v8 -f dockerfiles/Dockerfile -t ghcr.io/mrckndt/watchtower .
 ```

@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	. "github.com/onsi/ginkgo"
+	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/containrrr/watchtower/pkg/api"
-	metricsAPI "github.com/containrrr/watchtower/pkg/api/metrics"
-	"github.com/containrrr/watchtower/pkg/metrics"
+	"github.com/mrckndt/watchtower/pkg/api"
+	metricsAPI "github.com/mrckndt/watchtower/pkg/api/metrics"
+	"github.com/mrckndt/watchtower/pkg/metrics"
 )
 
 const (
@@ -38,7 +38,7 @@ func getWithToken(handler http.Handler) map[string]string {
 	res := respWriter.Result()
 	body, _ := io.ReadAll(res.Body)
 
-	for _, line := range strings.Split(string(body), "\n") {
+	for line := range strings.SplitSeq(string(body), "\n") {
 		if len(line) < 1 || line[0] == '#' {
 			continue
 		}
@@ -77,7 +77,7 @@ var _ = Describe("the metrics API", func() {
 			HaveKeyWithValue("watchtower_scans_skipped", "0"),
 		))
 
-		for i := 0; i < 3; i++ {
+		for range 3 {
 			metrics.RegisterScan(nil)
 		}
 		Eventually(metrics.Default().QueueIsEmpty).Should(BeTrue())

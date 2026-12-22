@@ -2,13 +2,14 @@ package actions
 
 import (
 	"errors"
+	"slices"
 
-	"github.com/containrrr/watchtower/internal/util"
-	"github.com/containrrr/watchtower/pkg/container"
-	"github.com/containrrr/watchtower/pkg/lifecycle"
-	"github.com/containrrr/watchtower/pkg/session"
-	"github.com/containrrr/watchtower/pkg/sorter"
-	"github.com/containrrr/watchtower/pkg/types"
+	"github.com/mrckndt/watchtower/internal/util"
+	"github.com/mrckndt/watchtower/pkg/container"
+	"github.com/mrckndt/watchtower/pkg/lifecycle"
+	"github.com/mrckndt/watchtower/pkg/session"
+	"github.com/mrckndt/watchtower/pkg/sorter"
+	"github.com/mrckndt/watchtower/pkg/types"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -98,17 +99,17 @@ func performRollingRestart(containers []types.Container, client container.Client
 	cleanupImageIDs := make(map[types.ImageID]bool, len(containers))
 	failed := make(map[types.ContainerID]error, len(containers))
 
-	for i := len(containers) - 1; i >= 0; i-- {
-		if containers[i].ToRestart() {
-			err := stopStaleContainer(containers[i], client, params)
+	for _, container := range slices.Backward(containers) {
+		if container.ToRestart() {
+			err := stopStaleContainer(container, client, params)
 			if err != nil {
-				failed[containers[i].ID()] = err
+				failed[container.ID()] = err
 			} else {
-				if err := restartStaleContainer(containers[i], client, params); err != nil {
-					failed[containers[i].ID()] = err
-				} else if containers[i].IsStale() {
+				if err := restartStaleContainer(container, client, params); err != nil {
+					failed[container.ID()] = err
+				} else if container.IsStale() {
 					// Only add (previously) stale containers' images to cleanup
-					cleanupImageIDs[containers[i].ImageID()] = true
+					cleanupImageIDs[container.ImageID()] = true
 				}
 			}
 		}
@@ -123,12 +124,12 @@ func performRollingRestart(containers []types.Container, client container.Client
 func stopContainersInReversedOrder(containers []types.Container, client container.Client, params types.UpdateParams) (failed map[types.ContainerID]error, stopped map[types.ImageID]bool) {
 	failed = make(map[types.ContainerID]error, len(containers))
 	stopped = make(map[types.ImageID]bool, len(containers))
-	for i := len(containers) - 1; i >= 0; i-- {
-		if err := stopStaleContainer(containers[i], client, params); err != nil {
-			failed[containers[i].ID()] = err
+	for _, container := range slices.Backward(containers) {
+		if err := stopStaleContainer(container, client, params); err != nil {
+			failed[container.ID()] = err
 		} else {
 			// NOTE: If a container is restarted due to a dependency this might be empty
-			stopped[containers[i].SafeImageID()] = true
+			stopped[container.SafeImageID()] = true
 		}
 
 	}

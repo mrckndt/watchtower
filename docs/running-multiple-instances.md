@@ -1,4 +1,4 @@
-By default, Watchtower will clean up other instances and won't allow multiple instances running on the same Docker host or swarm. It is possible to override this behavior by defining a [scope](https://containrrr.github.io/watchtower/arguments/#filter_by_scope) to each running instance. 
+By default, Watchtower will clean up other instances and won't allow multiple instances running on the same Docker host or swarm. It is possible to override this behavior by defining a [scope](https://mrckndt.github.io/watchtower/arguments/#filter_by_scope) to each running instance.
 
 !!! note
     - Multiple instances can't run with the same scope;
@@ -18,10 +18,10 @@ services:
     labels: [ "com.centurylinklabs.watchtower.scope=myscope" ]
 
   scoped-watchtower:
-    image: containrrr/watchtower
+    image: ghcr.io/mrckndt/watchtower
     volumes: [ "/var/run/docker.sock:/var/run/docker.sock" ]
     command: --interval 30 --scope myscope
-    labels: [ "com.centurylinklabs.watchtower.scope=myscope" ] 
+    labels: [ "com.centurylinklabs.watchtower.scope=myscope" ]
 
   unscoped-app-a:
     image: myapps/app-a
@@ -29,13 +29,13 @@ services:
   unscoped-app-b:
     image: myapps/app-b
     labels: [ "com.centurylinklabs.watchtower.scope=none" ]
-    
+
   unscoped-app-c:
     image: myapps/app-b
     labels: [ "com.centurylinklabs.watchtower.scope=" ]
-    
+
   unscoped-watchtower:
-    image: containrrr/watchtower
+    image: ghcr.io/mrckndt/watchtower
     volumes: [ "/var/run/docker.sock:/var/run/docker.sock" ]
     command: --interval 30 --scope none
 ```

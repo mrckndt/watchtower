@@ -9,9 +9,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/containrrr/watchtower/internal/flags"
-	"github.com/containrrr/watchtower/pkg/container"
-	"github.com/containrrr/watchtower/pkg/notifications"
+	"github.com/mrckndt/watchtower/internal/flags"
+	"github.com/mrckndt/watchtower/pkg/container"
+	"github.com/mrckndt/watchtower/pkg/notifications"
 	"github.com/spf13/cobra"
 )
 
@@ -106,6 +106,6 @@ func tryOrLog(err error, message string) {
 	}
 }
 
-func logf(format string, v ...interface{}) {
+func logf(format string, v ...any) {
 	fmt.Fprintln(os.Stderr, fmt.Sprintf(format, v...))
 }

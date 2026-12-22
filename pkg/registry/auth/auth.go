@@ -9,9 +9,9 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/containrrr/watchtower/pkg/registry/helpers"
-	"github.com/containrrr/watchtower/pkg/types"
 	ref "github.com/distribution/reference"
+	"github.com/mrckndt/watchtower/pkg/registry/helpers"
+	"github.com/mrckndt/watchtower/pkg/types"
 	"github.com/sirupsen/logrus"
 )
 
@@ -38,7 +38,11 @@ func GetToken(container types.Container, registryAuth string) (string, error) {
 	if res, err = client.Do(req); err != nil {
 		return "", err
 	}
-	defer res.Body.Close()
+	defer func() {
+		if closeErr := res.Body.Close(); closeErr != nil {
+			logrus.WithError(closeErr).Debug("Failed to close registry challenge response body")
+		}
+	}()
 	v := res.Header.Get(ChallengeHeader)
 
 	logrus.WithFields(logrus.Fields{

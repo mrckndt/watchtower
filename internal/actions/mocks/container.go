@@ -6,63 +6,59 @@ import (
 	"strings"
 	"time"
 
-	"github.com/containrrr/watchtower/pkg/container"
-	wt "github.com/containrrr/watchtower/pkg/types"
-	"github.com/docker/docker/api/types"
-	dockerContainer "github.com/docker/docker/api/types/container"
-	"github.com/docker/go-connections/nat"
+	dockerContainer "github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/image"
+	"github.com/moby/moby/api/types/network"
+	"github.com/mrckndt/watchtower/pkg/container"
+	wt "github.com/mrckndt/watchtower/pkg/types"
 )
 
 // CreateMockContainer creates a container substitute valid for testing
-func CreateMockContainer(id string, name string, image string, created time.Time) wt.Container {
-	content := types.ContainerJSON{
-		ContainerJSONBase: &types.ContainerJSONBase{
-			ID:      id,
-			Image:   image,
-			Name:    name,
-			Created: created.String(),
-			HostConfig: &dockerContainer.HostConfig{
-				PortBindings: map[nat.Port][]nat.PortBinding{},
-			},
+func CreateMockContainer(id string, name string, imageName string, created time.Time) wt.Container {
+	content := dockerContainer.InspectResponse{
+		ID:      id,
+		Image:   imageName,
+		Name:    name,
+		Created: created.String(),
+		HostConfig: &dockerContainer.HostConfig{
+			PortBindings: make(network.PortMap),
 		},
 		Config: &dockerContainer.Config{
-			Image:        image,
+			Image:        imageName,
 			Labels:       make(map[string]string),
-			ExposedPorts: map[nat.Port]struct{}{},
+			ExposedPorts: make(network.PortSet),
 		},
 	}
 	return container.NewContainer(
 		&content,
-		CreateMockImageInfo(image),
+		CreateMockImageInfo(imageName),
 	)
 }
 
 // CreateMockImageInfo returns a mock image info struct based on the passed image
-func CreateMockImageInfo(image string) *types.ImageInspect {
-	return &types.ImageInspect{
-		ID: image,
+func CreateMockImageInfo(imageName string) *image.InspectResponse {
+	return &image.InspectResponse{
+		ID: imageName,
 		RepoDigests: []string{
-			image,
+			imageName,
 		},
 	}
 }
 
 // CreateMockContainerWithImageInfo should only be used for testing
-func CreateMockContainerWithImageInfo(id string, name string, image string, created time.Time, imageInfo types.ImageInspect) wt.Container {
-	return CreateMockContainerWithImageInfoP(id, name, image, created, &imageInfo)
+func CreateMockContainerWithImageInfo(id string, name string, imageName string, created time.Time, imageInfo image.InspectResponse) wt.Container {
+	return CreateMockContainerWithImageInfoP(id, name, imageName, created, &imageInfo)
 }
 
 // CreateMockContainerWithImageInfoP should only be used for testing
-func CreateMockContainerWithImageInfoP(id string, name string, image string, created time.Time, imageInfo *types.ImageInspect) wt.Container {
-	content := types.ContainerJSON{
-		ContainerJSONBase: &types.ContainerJSONBase{
-			ID:      id,
-			Image:   image,
-			Name:    name,
-			Created: created.String(),
-		},
+func CreateMockContainerWithImageInfoP(id string, name string, imageName string, created time.Time, imageInfo *image.InspectResponse) wt.Container {
+	content := dockerContainer.InspectResponse{
+		ID:      id,
+		Image:   imageName,
+		Name:    name,
+		Created: created.String(),
 		Config: &dockerContainer.Config{
-			Image:  image,
+			Image:  imageName,
 			Labels: make(map[string]string),
 		},
 	}
@@ -73,33 +69,31 @@ func CreateMockContainerWithImageInfoP(id string, name string, image string, cre
 }
 
 // CreateMockContainerWithDigest should only be used for testing
-func CreateMockContainerWithDigest(id string, name string, image string, created time.Time, digest string) wt.Container {
-	c := CreateMockContainer(id, name, image, created)
+func CreateMockContainerWithDigest(id string, name string, imageName string, created time.Time, digest string) wt.Container {
+	c := CreateMockContainer(id, name, imageName, created)
 	c.ImageInfo().RepoDigests = []string{digest}
 	return c
 }
 
 // CreateMockContainerWithConfig creates a container substitute valid for testing
-func CreateMockContainerWithConfig(id string, name string, image string, running bool, restarting bool, created time.Time, config *dockerContainer.Config) wt.Container {
-	content := types.ContainerJSON{
-		ContainerJSONBase: &types.ContainerJSONBase{
-			ID:    id,
-			Image: image,
-			Name:  name,
-			State: &types.ContainerState{
-				Running:    running,
-				Restarting: restarting,
-			},
-			Created: created.String(),
-			HostConfig: &dockerContainer.HostConfig{
-				PortBindings: map[nat.Port][]nat.PortBinding{},
-			},
+func CreateMockContainerWithConfig(id string, name string, imageName string, running bool, restarting bool, created time.Time, config *dockerContainer.Config) wt.Container {
+	content := dockerContainer.InspectResponse{
+		ID:    id,
+		Image: imageName,
+		Name:  name,
+		State: &dockerContainer.State{
+			Running:    running,
+			Restarting: restarting,
+		},
+		Created: created.String(),
+		HostConfig: &dockerContainer.HostConfig{
+			PortBindings: make(network.PortMap),
 		},
 		Config: config,
 	}
 	return container.NewContainer(
 		&content,
-		CreateMockImageInfo(image),
+		CreateMockImageInfo(imageName),
 	)
 }
 
@@ -120,19 +114,17 @@ func CreateContainerForProgress(index int, idPrefix int, nameFormat string) (wt.
 }
 
 // CreateMockContainerWithLinks should only be used for testing
-func CreateMockContainerWithLinks(id string, name string, image string, created time.Time, links []string, imageInfo *types.ImageInspect) wt.Container {
-	content := types.ContainerJSON{
-		ContainerJSONBase: &types.ContainerJSONBase{
-			ID:      id,
-			Image:   image,
-			Name:    name,
-			Created: created.String(),
-			HostConfig: &dockerContainer.HostConfig{
-				Links: links,
-			},
+func CreateMockContainerWithLinks(id string, name string, imageName string, created time.Time, links []string, imageInfo *image.InspectResponse) wt.Container {
+	content := dockerContainer.InspectResponse{
+		ID:      id,
+		Image:   imageName,
+		Name:    name,
+		Created: created.String(),
+		HostConfig: &dockerContainer.HostConfig{
+			Links: links,
 		},
 		Config: &dockerContainer.Config{
-			Image:  image,
+			Image:  imageName,
 			Labels: make(map[string]string),
 		},
 	}

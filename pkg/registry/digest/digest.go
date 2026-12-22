@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/containrrr/watchtower/internal/meta"
-	"github.com/containrrr/watchtower/pkg/registry/auth"
-	"github.com/containrrr/watchtower/pkg/registry/manifest"
-	"github.com/containrrr/watchtower/pkg/types"
+	"github.com/mrckndt/watchtower/internal/meta"
+	"github.com/mrckndt/watchtower/pkg/registry/auth"
+	"github.com/mrckndt/watchtower/pkg/registry/manifest"
+	"github.com/mrckndt/watchtower/pkg/types"
 	"github.com/sirupsen/logrus"
 )
 
@@ -113,7 +113,11 @@ func GetDigest(url string, token string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer res.Body.Close()
+	defer func() {
+		if closeErr := res.Body.Close(); closeErr != nil {
+			logrus.WithError(closeErr).Debug("Failed to close registry digest response body")
+		}
+	}()
 
 	if res.StatusCode != 200 {
 		wwwAuthHeader := res.Header.Get("www-authenticate")

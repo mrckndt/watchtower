@@ -6,11 +6,11 @@ import (
 
 	"github.com/sirupsen/logrus"
 
-	"github.com/containrrr/watchtower/internal/actions"
-	"github.com/containrrr/watchtower/pkg/types"
+	"github.com/mrckndt/watchtower/internal/actions"
+	"github.com/mrckndt/watchtower/pkg/types"
 
-	. "github.com/containrrr/watchtower/internal/actions/mocks"
-	. "github.com/onsi/ginkgo"
+	. "github.com/mrckndt/watchtower/internal/actions/mocks"
+	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 

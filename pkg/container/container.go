@@ -4,21 +4,23 @@ package container
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/containrrr/watchtower/internal/util"
-	wt "github.com/containrrr/watchtower/pkg/types"
+	"github.com/mrckndt/watchtower/internal/util"
+	wt "github.com/mrckndt/watchtower/pkg/types"
 	"github.com/sirupsen/logrus"
 
-	"github.com/docker/docker/api/types"
-	dockercontainer "github.com/docker/docker/api/types/container"
-	"github.com/docker/go-connections/nat"
+	dockercontainer "github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/image"
+	"github.com/moby/moby/api/types/network"
 )
 
 // NewContainer returns a new Container instance instantiated with the
 // specified ContainerInfo and ImageInfo structs.
-func NewContainer(containerInfo *types.ContainerJSON, imageInfo *types.ImageInspect) *Container {
+func NewContainer(containerInfo *dockercontainer.InspectResponse, imageInfo *image.InspectResponse) *Container {
 	return &Container{
 		containerInfo: containerInfo,
 		imageInfo:     imageInfo,
@@ -30,8 +32,8 @@ type Container struct {
 	LinkedToRestarting bool
 	Stale              bool
 
-	containerInfo *types.ContainerJSON
-	imageInfo     *types.ImageInspect
+	containerInfo *dockercontainer.InspectResponse
+	imageInfo     *image.InspectResponse
 }
 
 // IsLinkedToRestarting returns the current value of the LinkedToRestarting field for the container
@@ -55,7 +57,7 @@ func (c *Container) SetStale(value bool) {
 }
 
 // ContainerInfo fetches JSON info for the container
-func (c Container) ContainerInfo() *types.ContainerJSON {
+func (c Container) ContainerInfo() *dockercontainer.InspectResponse {
 	return c.containerInfo
 }
 
@@ -68,14 +70,14 @@ func (c Container) ID() wt.ContainerID {
 // container is running. The status is determined by the value of the
 // container's "State.Running" property.
 func (c Container) IsRunning() bool {
-	return c.containerInfo.State.Running
+	return c.containerInfo != nil && c.containerInfo.State != nil && c.containerInfo.State.Running
 }
 
 // IsRestarting returns a boolean flag indicating whether or not the current
 // container is restarting. The status is determined by the value of the
 // container's "State.Restarting" property.
 func (c Container) IsRestarting() bool {
-	return c.containerInfo.State.Restarting
+	return c.containerInfo != nil && c.containerInfo.State != nil && c.containerInfo.State.Restarting
 }
 
 // Name returns the Docker container name.
@@ -177,7 +179,7 @@ func (c Container) Links() []string {
 	dependsOnLabelValue := c.getLabelValueOrEmpty(dependsOnLabel)
 
 	if dependsOnLabelValue != "" {
-		for _, link := range strings.Split(dependsOnLabelValue, ",") {
+		for link := range strings.SplitSeq(dependsOnLabelValue, ",") {
 			// Since the container names need to start with '/', let's prepend it if it's missing
 			if !strings.HasPrefix(link, "/") {
 				link = "/" + link
@@ -190,7 +192,7 @@ func (c Container) Links() []string {
 
 	if (c.containerInfo != nil) && (c.containerInfo.HostConfig != nil) {
 		for _, link := range c.containerInfo.HostConfig.Links {
-			name := strings.Split(link, ":")[0]
+			name, _, _ := strings.Cut(link, ":")
 			links = append(links, name)
 		}
 
@@ -281,7 +283,13 @@ func (c Container) StopSignal() string {
 // started from. This function returns a ContainerConfig which contains just
 // the options overridden at runtime.
 func (c Container) GetCreateConfig() *dockercontainer.Config {
-	config := c.containerInfo.Config
+	configCopy := *c.containerInfo.Config
+	config := &configCopy
+	if config.Healthcheck != nil {
+		healthcheckCopy := *config.Healthcheck
+		config.Healthcheck = &healthcheckCopy
+	}
+	config.ExposedPorts = maps.Clone(config.ExposedPorts)
 	hostConfig := c.containerInfo.HostConfig
 	imageConfig := c.imageInfo.Config
 
@@ -295,6 +303,14 @@ func (c Container) GetCreateConfig() *dockercontainer.Config {
 
 	if hostConfig.NetworkMode.IsContainer() {
 		config.Hostname = ""
+	}
+
+	// When sharing the host's UTS namespace, inspect reports the host's
+	// hostname and domain name. The daemon rejects creating a container with
+	// both a hostname and UTS mode "host" set, so they must not be passed on.
+	if hostConfig.UTSMode.IsHost() {
+		config.Hostname = ""
+		config.Domainname = ""
 	}
 
 	if util.SliceEqual(config.Entrypoint, imageConfig.Entrypoint) {
@@ -325,6 +341,10 @@ func (c Container) GetCreateConfig() *dockercontainer.Config {
 		if config.Healthcheck.StartPeriod == imageConfig.Healthcheck.StartPeriod {
 			config.Healthcheck.StartPeriod = 0
 		}
+
+		if config.Healthcheck.StartInterval == imageConfig.Healthcheck.StartInterval {
+			config.Healthcheck.StartInterval = 0
+		}
 	}
 
 	config.Env = util.SliceSubtract(config.Env, imageConfig.Env)
@@ -335,11 +355,14 @@ func (c Container) GetCreateConfig() *dockercontainer.Config {
 
 	// subtract ports exposed in image from container
 	for k := range config.ExposedPorts {
-		if _, ok := imageConfig.ExposedPorts[k]; ok {
+		if _, ok := imageConfig.ExposedPorts[k.String()]; ok {
 			delete(config.ExposedPorts, k)
 		}
 	}
 	for p := range c.containerInfo.HostConfig.PortBindings {
+		if config.ExposedPorts == nil {
+			config.ExposedPorts = make(network.PortSet)
+		}
 		config.ExposedPorts[p] = struct{}{}
 	}
 
@@ -350,7 +373,9 @@ func (c Container) GetCreateConfig() *dockercontainer.Config {
 // GetCreateHostConfig returns the container's current HostConfig with any links
 // re-written so that they can be re-submitted to the Docker create API.
 func (c Container) GetCreateHostConfig() *dockercontainer.HostConfig {
-	hostConfig := c.containerInfo.HostConfig
+	hostConfigCopy := *c.containerInfo.HostConfig
+	hostConfig := &hostConfigCopy
+	hostConfig.Links = slices.Clone(hostConfig.Links)
 
 	for i, link := range hostConfig.Links {
 		name := link[0:strings.Index(link, ":")]
@@ -368,7 +393,7 @@ func (c Container) HasImageInfo() bool {
 }
 
 // ImageInfo fetches the ImageInspect data of the current container
-func (c Container) ImageInfo() *types.ImageInspect {
+func (c Container) ImageInfo() *image.InspectResponse {
 	return c.imageInfo
 }
 
@@ -397,7 +422,7 @@ func (c Container) VerifyConfiguration() error {
 	// Instead of returning an error here, we just create an empty map
 	// This should allow for updating containers where the exposed ports are missing
 	if len(hostConfig.PortBindings) > 0 && containerConfig.ExposedPorts == nil {
-		containerConfig.ExposedPorts = make(map[nat.Port]struct{})
+		containerConfig.ExposedPorts = make(network.PortSet)
 	}
 
 	return nil

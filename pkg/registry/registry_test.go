@@ -1,9 +1,9 @@
 package registry_test
 
 import (
-	"github.com/containrrr/watchtower/internal/actions/mocks"
-	unit "github.com/containrrr/watchtower/pkg/registry"
-	. "github.com/onsi/ginkgo"
+	"github.com/mrckndt/watchtower/internal/actions/mocks"
+	unit "github.com/mrckndt/watchtower/pkg/registry"
+	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"time"
@@ -13,7 +13,7 @@ var _ = Describe("Registry", func() {
 	Describe("WarnOnAPIConsumption", func() {
 		When("Given a container with an image from ghcr.io", func() {
 			It("should want to warn", func() {
-				Expect(testContainerWithImage("ghcr.io/containrrr/watchtower")).To(BeTrue())
+				Expect(testContainerWithImage("ghcr.io/mrckndt/watchtower")).To(BeTrue())
 			})
 		})
 		When("Given a container with an image implicitly from dockerhub", func() {

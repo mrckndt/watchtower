@@ -7,7 +7,7 @@ launching watchtower.
 $ docker run -d \
     --name watchtower \
     -v /var/run/docker.sock:/var/run/docker.sock \
-    containrrr/watchtower \
+    ghcr.io/mrckndt/watchtower \
     nginx redis
 ```
 
@@ -18,7 +18,7 @@ the watchtower container after its execution.
 ```bash
 $ docker run --rm \
     -v /var/run/docker.sock:/var/run/docker.sock \
-    containrrr/watchtower \
+    ghcr.io/mrckndt/watchtower \
     --run-once \
     nginx redis
 ```
@@ -166,13 +166,13 @@ Environment Variable: DOCKER_HOST
 ```
 
 ## Docker API version
-The API version to use by the Docker client for connecting to the Docker daemon. The minimum supported version is 1.24.
+The API version to use by the Docker client for connecting to the Docker daemon. When left empty, the client negotiates the highest version supported by both the client and the daemon. Setting this value explicitly pins the API version and disables negotiation. Docker Engine 29.10 supports API versions 1.40 through 1.57; older daemons may require a lower value.
 
 ```text
             Argument: --api-version, -a
 Environment Variable: DOCKER_API_VERSION
                 Type: String
-             Default: "1.24"
+             Default: "" (negotiate)
 ```
 
 ## Include restarting
@@ -245,7 +245,7 @@ Environment Variable: WATCHTOWER_DISABLE_CONTAINERS
 
 ## Without updating containers
 Will only monitor for new images, send notifications and invoke
-the [pre-check/post-check hooks](https://containrrr.dev/watchtower/lifecycle-hooks/), but will __not__ update the
+the [pre-check/post-check hooks](https://mrckndt.github.io/watchtower/lifecycle-hooks/), but will __not__ update the
 containers.
 
 !!! note
@@ -325,7 +325,7 @@ Environment Variable: WATCHTOWER_RUN_ONCE
 
 ## HTTP API Mode
 Runs Watchtower in HTTP API mode, only allowing image updates to be triggered by an HTTP request. 
-For details see [HTTP API](https://containrrr.dev/watchtower/http-api-mode).
+For details see [HTTP API](https://mrckndt.github.io/watchtower/http-api-mode).
 
 ```text
             Argument: --http-api-update
@@ -357,7 +357,7 @@ Environment Variable: WATCHTOWER_HTTP_API_PERIODIC_POLLS
 
 ## Filter by scope
 Update containers that have a `com.centurylinklabs.watchtower.scope` label set with the same value as the given argument. 
-This enables [running multiple instances](https://containrrr.dev/watchtower/running-multiple-instances).
+This enables [running multiple instances](https://mrckndt.github.io/watchtower/running-multiple-instances).
 
 !!! note "Filter by lack of scope"
     If you want other instances of watchtower to ignore the scoped containers, set this argument to `none`.

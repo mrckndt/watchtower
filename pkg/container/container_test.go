@@ -1,10 +1,10 @@
 package container
 
 import (
-	"github.com/containrrr/watchtower/pkg/types"
-	dc "github.com/docker/docker/api/types/container"
-	"github.com/docker/go-connections/nat"
-	. "github.com/onsi/ginkgo"
+	dockerContainer "github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
+	"github.com/mrckndt/watchtower/pkg/types"
+	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
@@ -62,60 +62,107 @@ var _ = Describe("the container", func() {
 		When("verifying a container with port bindings and exposed ports is non-nil", func() {
 			It("should return an error", func() {
 				c := MockContainer(WithPortBindings("80/tcp"))
-				c.containerInfo.Config.ExposedPorts = map[nat.Port]struct{}{"80/tcp": {}}
-				err := c.VerifyConfiguration()
+				port, err := network.ParsePort("80/tcp")
+				Expect(err).NotTo(HaveOccurred())
+				c.containerInfo.Config.ExposedPorts = network.PortSet{port: {}}
+				err = c.VerifyConfiguration()
 				Expect(err).ToNot(HaveOccurred())
 			})
 		})
 	})
 	Describe("GetCreateConfig", func() {
+		When("container uses host UTS mode", func() {
+			It("should clear hostname and domainname without mutating inspected config", func() {
+				c := MockContainer(
+					WithUTSMode(dockerContainer.UTSMode("host")),
+					WithHostname("hostname", "domainname"),
+				)
+				config := c.GetCreateConfig()
+				Expect(config.Hostname).To(BeEmpty())
+				Expect(config.Domainname).To(BeEmpty())
+				Expect(c.containerInfo.Config.Hostname).To(Equal("hostname"))
+				Expect(c.containerInfo.Config.Domainname).To(Equal("domainname"))
+			})
+		})
+		When("container config has ports and bindings", func() {
+			It("should subtract image ports and add host bindings to the copy", func() {
+				c := MockContainer(WithPortBindings("80/tcp"))
+				port80, err := network.ParsePort("80/tcp")
+				Expect(err).NotTo(HaveOccurred())
+				port443, err := network.ParsePort("443/tcp")
+				Expect(err).NotTo(HaveOccurred())
+				c.containerInfo.Config.ExposedPorts = network.PortSet{port80: {}, port443: {}}
+				c.imageInfo.Config.ExposedPorts = map[string]struct{}{"443/tcp": {}}
+
+				config := c.GetCreateConfig()
+				Expect(config.ExposedPorts).To(HaveKey(port80))
+				Expect(config.ExposedPorts).NotTo(HaveKey(port443))
+				Expect(c.containerInfo.Config.ExposedPorts).To(HaveKey(port80))
+				Expect(c.containerInfo.Config.ExposedPorts).To(HaveKey(port443))
+			})
+		})
+		When("container state is nil", func() {
+			It("should report not running and not restarting", func() {
+				c := MockContainer()
+				c.containerInfo.State = nil
+				Expect(c.IsRunning()).To(BeFalse())
+				Expect(c.IsRestarting()).To(BeFalse())
+			})
+		})
 		When("container healthcheck config is equal to image config", func() {
 			It("should return empty healthcheck values", func() {
-				c := MockContainer(WithHealthcheck(dc.HealthConfig{
+				c := MockContainer(WithHealthcheck(dockerContainer.HealthConfig{
 					Test: []string{"/usr/bin/sleep", "1s"},
-				}), WithImageHealthcheck(dc.HealthConfig{
+				}), WithImageHealthcheck(dockerContainer.HealthConfig{
 					Test: []string{"/usr/bin/sleep", "1s"},
 				}))
-				Expect(c.GetCreateConfig().Healthcheck).To(Equal(&dc.HealthConfig{}))
+				Expect(c.GetCreateConfig().Healthcheck).To(Equal(&dockerContainer.HealthConfig{}))
 
-				c = MockContainer(WithHealthcheck(dc.HealthConfig{
+				c = MockContainer(WithHealthcheck(dockerContainer.HealthConfig{
 					Timeout: 30,
-				}), WithImageHealthcheck(dc.HealthConfig{
+				}), WithImageHealthcheck(dockerContainer.HealthConfig{
 					Timeout: 30,
 				}))
-				Expect(c.GetCreateConfig().Healthcheck).To(Equal(&dc.HealthConfig{}))
+				Expect(c.GetCreateConfig().Healthcheck).To(Equal(&dockerContainer.HealthConfig{}))
 
-				c = MockContainer(WithHealthcheck(dc.HealthConfig{
+				c = MockContainer(WithHealthcheck(dockerContainer.HealthConfig{
 					StartPeriod: 30,
-				}), WithImageHealthcheck(dc.HealthConfig{
+				}), WithImageHealthcheck(dockerContainer.HealthConfig{
 					StartPeriod: 30,
 				}))
-				Expect(c.GetCreateConfig().Healthcheck).To(Equal(&dc.HealthConfig{}))
+				Expect(c.GetCreateConfig().Healthcheck).To(Equal(&dockerContainer.HealthConfig{}))
 
-				c = MockContainer(WithHealthcheck(dc.HealthConfig{
+				c = MockContainer(WithHealthcheck(dockerContainer.HealthConfig{
 					Retries: 30,
-				}), WithImageHealthcheck(dc.HealthConfig{
+				}), WithImageHealthcheck(dockerContainer.HealthConfig{
 					Retries: 30,
 				}))
-				Expect(c.GetCreateConfig().Healthcheck).To(Equal(&dc.HealthConfig{}))
+				Expect(c.GetCreateConfig().Healthcheck).To(Equal(&dockerContainer.HealthConfig{}))
+
+				c = MockContainer(WithHealthcheck(dockerContainer.HealthConfig{
+					StartInterval: 30,
+				}), WithImageHealthcheck(dockerContainer.HealthConfig{
+					StartInterval: 30,
+				}))
+				Expect(c.GetCreateConfig().Healthcheck).To(Equal(&dockerContainer.HealthConfig{}))
 			})
 		})
 		When("container healthcheck config is different to image config", func() {
 			It("should return the container healthcheck values", func() {
-				c := MockContainer(WithHealthcheck(dc.HealthConfig{
+				c := MockContainer(WithHealthcheck(dockerContainer.HealthConfig{
 					Test:        []string{"/usr/bin/sleep", "1s"},
 					Interval:    30,
 					Timeout:     30,
 					StartPeriod: 10,
 					Retries:     2,
-				}), WithImageHealthcheck(dc.HealthConfig{
+				}), WithImageHealthcheck(dockerContainer.HealthConfig{
 					Test:        []string{"/usr/bin/sleep", "10s"},
 					Interval:    10,
 					Timeout:     60,
 					StartPeriod: 30,
 					Retries:     10,
 				}))
-				Expect(c.GetCreateConfig().Healthcheck).To(Equal(&dc.HealthConfig{
+				Expect(c.GetCreateConfig().Healthcheck).To(Equal(&dockerContainer.HealthConfig{
 					Test:        []string{"/usr/bin/sleep", "1s"},
 					Interval:    30,
 					Timeout:     30,
@@ -126,7 +173,7 @@ var _ = Describe("the container", func() {
 		})
 		When("container healthcheck config is empty", func() {
 			It("should not panic", func() {
-				c := MockContainer(WithImageHealthcheck(dc.HealthConfig{
+				c := MockContainer(WithImageHealthcheck(dockerContainer.HealthConfig{
 					Test:        []string{"/usr/bin/sleep", "10s"},
 					Interval:    10,
 					Timeout:     60,
@@ -138,14 +185,14 @@ var _ = Describe("the container", func() {
 		})
 		When("container image healthcheck config is empty", func() {
 			It("should not panic", func() {
-				c := MockContainer(WithHealthcheck(dc.HealthConfig{
+				c := MockContainer(WithHealthcheck(dockerContainer.HealthConfig{
 					Test:        []string{"/usr/bin/sleep", "1s"},
 					Interval:    30,
 					Timeout:     30,
 					StartPeriod: 10,
 					Retries:     2,
 				}))
-				Expect(c.GetCreateConfig().Healthcheck).To(Equal(&dc.HealthConfig{
+				Expect(c.GetCreateConfig().Healthcheck).To(Equal(&dockerContainer.HealthConfig{
 					Test:        []string{"/usr/bin/sleep", "1s"},
 					Interval:    30,
 					Timeout:     30,
@@ -165,7 +212,7 @@ var _ = Describe("the container", func() {
 		})
 		It("should return its name on calls to .Name()", func() {
 			name := c.Name()
-			Expect(name).To(Equal("test-containrrr"))
+			Expect(name).To(Equal("test-mrckndt"))
 			Expect(name).NotTo(Equal("wrong-name"))
 		})
 		It("should return its ID on calls to .ID()", func() {
@@ -294,8 +341,8 @@ var _ = Describe("the container", func() {
 			When("the depends on label is not present", func() {
 				It("should fetch depending containers from host config links", func() {
 					c = MockContainer(WithLinks([]string{
-						"redis:test-containrrr",
-						"postgres:test-containrrr",
+						"redis:test-mrckndt",
+						"postgres:test-mrckndt",
 					}))
 					links := c.Links()
 					Expect(links).To(SatisfyAll(ContainElement("redis"), ContainElement("postgres"), HaveLen(2)))

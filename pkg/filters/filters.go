@@ -2,9 +2,10 @@ package filters
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
-	t "github.com/containrrr/watchtower/pkg/types"
+	t "github.com/mrckndt/watchtower/pkg/types"
 )
 
 // WatchtowerContainersFilter filters only watchtower containers
@@ -108,11 +109,9 @@ func FilterByImage(images []string, baseFilter t.Filter) t.Filter {
 	}
 
 	return func(c t.FilterableContainer) bool {
-		image := strings.Split(c.ImageName(), ":")[0]
-		for _, targetImage := range images {
-			if image == targetImage {
-				return baseFilter(c)
-			}
+		image, _, _ := strings.Cut(c.ImageName(), ":")
+		if slices.Contains(images, image) {
+			return baseFilter(c)
 		}
 
 		return false

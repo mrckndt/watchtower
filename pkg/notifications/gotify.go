@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	shoutrrrGotify "github.com/containrrr/shoutrrr/pkg/services/gotify"
-	t "github.com/containrrr/watchtower/pkg/types"
+	t "github.com/mrckndt/watchtower/pkg/types"
 	log "github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -51,7 +51,7 @@ func getGotifyURL(flags *pflag.FlagSet) string {
 
 	if len(gotifyURL) < 1 {
 		log.Fatal("Required argument --notification-gotify-url(cli) or WATCHTOWER_NOTIFICATION_GOTIFY_URL(env) is empty.")
-	} else if !(strings.HasPrefix(gotifyURL, "http://") || strings.HasPrefix(gotifyURL, "https://")) {
+	} else if !strings.HasPrefix(gotifyURL, "http://") && !strings.HasPrefix(gotifyURL, "https://") {
 		log.Fatal("Gotify URL must start with \"http://\" or \"https://\"")
 	} else if strings.HasPrefix(gotifyURL, "http://") {
 		log.Warn("Using an HTTP url for Gotify is insecure")

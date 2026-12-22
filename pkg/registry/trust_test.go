@@ -3,7 +3,7 @@ package registry
 import (
 	"os"
 
-	. "github.com/onsi/ginkgo"
+	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
@@ -11,12 +11,12 @@ var _ = Describe("Registry credential helpers", func() {
 	Describe("EncodedAuth", func() {
 		It("should return repo credentials from env when set", func() {
 			var err error
-			expected := "eyJ1c2VybmFtZSI6ImNvbnRhaW5ycnItdXNlciIsInBhc3N3b3JkIjoiY29udGFpbnJyci1wYXNzIn0="
+			expected := "eyJ1c2VybmFtZSI6Im1yY2tuZHQtdXNlciIsInBhc3N3b3JkIjoibXJja25kdC1wYXNzIn0="
 
-			err = os.Setenv("REPO_USER", "containrrr-user")
+			err = os.Setenv("REPO_USER", "mrckndt-user")
 			Expect(err).NotTo(HaveOccurred())
 
-			err = os.Setenv("REPO_PASS", "containrrr-pass")
+			err = os.Setenv("REPO_PASS", "mrckndt-pass")
 			Expect(err).NotTo(HaveOccurred())
 
 			config, err := EncodedEnvAuth()

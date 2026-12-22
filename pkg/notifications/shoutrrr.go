@@ -10,8 +10,8 @@ import (
 
 	"github.com/containrrr/shoutrrr"
 	"github.com/containrrr/shoutrrr/pkg/types"
-	"github.com/containrrr/watchtower/pkg/notifications/templates"
-	t "github.com/containrrr/watchtower/pkg/types"
+	"github.com/mrckndt/watchtower/pkg/notifications/templates"
+	t "github.com/mrckndt/watchtower/pkg/types"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -135,7 +135,7 @@ func sendNotifications(n *shoutrrrTypeNotifier) {
 
 func (n *shoutrrrTypeNotifier) buildMessage(data Data) (string, error) {
 	var body bytes.Buffer
-	var templateData interface{} = data
+	var templateData any = data
 	if n.legacyTemplate {
 		templateData = data.Entries
 	}

@@ -2,12 +2,13 @@
 
 ## Supported Versions
 
-Security updates will always only be applied to the latest version of Watchtower.
-As the software by default is set to auto-update if you use the `latest` tag, you will get these security updates automatically as soon as they are released.
+Security updates are applied to the latest version of Watchtower.
+Using the `latest` tag keeps Watchtower on the latest release.
 
 ## Reporting a Vulnerability
 
-Critical vulnerabilities that might open up for external attacks are best reported directly either to simme@arcticbit.se or nils@piksel.se.
-We'll always try to get back to you as swiftly as possible, but keep in mind that since this is a community project, we can't really leave any guarantees about the speed.
+Report security vulnerabilities privately through GitHub's private vulnerability reporting:
 
-Non-critical vulnerabilities may be reported as regular GitHub issues.
+https://github.com/mrckndt/watchtower/security/advisories/new
+
+Please do not open public issues for security vulnerabilities.

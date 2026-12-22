@@ -4,10 +4,10 @@ import (
 	"time"
 
 	"github.com/containrrr/shoutrrr/pkg/types"
-	"github.com/containrrr/watchtower/internal/actions/mocks"
-	"github.com/containrrr/watchtower/internal/flags"
-	s "github.com/containrrr/watchtower/pkg/session"
-	. "github.com/onsi/ginkgo"
+	"github.com/mrckndt/watchtower/internal/actions/mocks"
+	"github.com/mrckndt/watchtower/internal/flags"
+	s "github.com/mrckndt/watchtower/pkg/session"
+	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/onsi/gomega/gbytes"
 	"github.com/sirupsen/logrus"
@@ -53,10 +53,8 @@ func mockDataFromStates(states ...s.State) Data {
 	return Data{
 		Entries: legacyMockData.Entries,
 		Report:  mocks.CreateMockProgressReport(states...),
-		StaticData: StaticData{
-			Title: GetTitle(hostname, prefix),
-			Host:  hostname,
-		},
+		Title:   GetTitle(hostname, prefix),
+		Host:    hostname,
 	}
 }
 
@@ -280,9 +278,9 @@ Turns out everything is on fire
 				shoutrrr := createNotifier([]string{"logger://"}, allButTrace, "", true, StaticData{}, false, time.Duration(0))
 				shoutrrr.AddLogHook()
 				shoutrrr.StartNotification()
-				logrus.Info("This log message is sponsored by ContainrrrVPN")
+				logrus.Info("This log message is sponsored by MrckndtVPN")
 				shoutrrr.SendNotification(nil)
-				Eventually(logBuffer).Should(gbytes.Say(`Shoutrrr: This log message is sponsored by ContainrrrVPN`))
+				Eventually(logBuffer).Should(gbytes.Say(`Shoutrrr: This log message is sponsored by MrckndtVPN`))
 			})
 		})
 	})
