@@ -125,18 +125,12 @@ in a volume that may be mounted onto your watchtower container.
 1.  Create the Dockerfile (contents below):
     ```Dockerfile
     FROM golang:1.27
-    
-    ENV CGO_ENABLED 0
-    ENV REPO github.com/awslabs/amazon-ecr-credential-helper/ecr-login/cli/docker-credential-ecr-login
-    
-    RUN go get -u $REPO
-    
-    RUN rm /go/bin/docker-credential-ecr-login
-    
-    RUN go build \
-     -o /go/bin/docker-credential-ecr-login \
-     /go/src/$REPO
-    
+
+    ENV CGO_ENABLED=0
+
+    RUN go install \
+      github.com/awslabs/amazon-ecr-credential-helper/ecr-login/cli/docker-credential-ecr-login@v0.13.0
+
     WORKDIR /go/bin/
     ```
 
