@@ -133,17 +133,20 @@ var _ = Describe("the auth module", func() {
 	Describe("GetChallengeURL", func() {
 		It("should create a valid challenge url object based on the image ref supplied", func() {
 			expected := url.URL{Host: "ghcr.io", Scheme: "https", Path: "/v2/"}
-			imageRef, _ := ref.ParseNormalizedNamed("ghcr.io/mrckndt/watchtower:latest")
+			imageRef, err := ref.ParseNormalizedNamed("ghcr.io/mrckndt/watchtower:latest")
+			Expect(err).NotTo(HaveOccurred())
 			Expect(auth.GetChallengeURL(imageRef)).To(Equal(expected))
 		})
 		It("should assume Docker Hub for image refs with no explicit registry", func() {
 			expected := url.URL{Host: "index.docker.io", Scheme: "https", Path: "/v2/"}
-			imageRef, _ := ref.ParseNormalizedNamed("mrckndt/watchtower:latest")
+			imageRef, err := ref.ParseNormalizedNamed("mrckndt/watchtower:latest")
+			Expect(err).NotTo(HaveOccurred())
 			Expect(auth.GetChallengeURL(imageRef)).To(Equal(expected))
 		})
 		It("should use index.docker.io if the image ref specifies docker.io", func() {
 			expected := url.URL{Host: "index.docker.io", Scheme: "https", Path: "/v2/"}
-			imageRef, _ := ref.ParseNormalizedNamed("docker.io/mrckndt/watchtower:latest")
+			imageRef, err := ref.ParseNormalizedNamed("docker.io/mrckndt/watchtower:latest")
+			Expect(err).NotTo(HaveOccurred())
 			Expect(auth.GetChallengeURL(imageRef)).To(Equal(expected))
 		})
 	})

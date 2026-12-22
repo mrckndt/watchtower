@@ -23,6 +23,10 @@ import (
 
 const defaultStopSignal = "SIGTERM"
 
+// minMultiEndpointAPIVersion is the first Docker Engine API version that accepts
+// multiple network endpoints in a container create request.
+const minMultiEndpointAPIVersion = "1.44"
+
 // A Client is the interface through which watchtower interacts with the
 // Docker API.
 type Client interface {
@@ -237,7 +241,7 @@ func (client dockerClient) GetNetworkConfig(c t.Container) *network.NetworkingCo
 		return config
 	}
 
-	clearMAC := versions.LessThan(client.api.ClientVersion(), "1.44") || c.IsWatchtower()
+	clearMAC := versions.LessThan(client.api.ClientVersion(), minMultiEndpointAPIVersion) || c.IsWatchtower()
 	cidAlias := c.ID().ShortID()
 
 	for name, original := range info.NetworkSettings.Networks {
@@ -286,7 +290,7 @@ func (client dockerClient) StartContainer(c t.Container) (t.ContainerID, error) 
 
 	// API versions before 1.44 reject multiple endpoints on container create.
 	// For old daemons, keep the previous create-one-and-connect-the-rest flow.
-	legacyNetworkFlow := versions.LessThan(client.api.ClientVersion(), "1.44")
+	legacyNetworkFlow := versions.LessThan(client.api.ClientVersion(), minMultiEndpointAPIVersion)
 	createNetworkConfig := networkConfig
 	if legacyNetworkFlow {
 		oneEndpoint := make(map[string]*network.EndpointSettings, 1)

@@ -441,21 +441,7 @@ var _ = Describe("the client", func() {
 
 			var createRequest dockerContainer.CreateRequest
 			mockServer.AppendHandlers(
-				ghttp.CombineHandlers(
-					ghttp.VerifyRequest("POST", HaveSuffix("/containers/create")),
-					func(w http.ResponseWriter, r *http.Request) {
-						body, readErr := io.ReadAll(r.Body)
-						if readErr != nil {
-							ghttp.RespondWith(http.StatusInternalServerError, readErr.Error())(w, r)
-							return
-						}
-						if unmarshalErr := json.Unmarshal(body, &createRequest); unmarshalErr != nil {
-							ghttp.RespondWith(http.StatusBadRequest, unmarshalErr.Error())(w, r)
-							return
-						}
-						ghttp.RespondWithJSONEncoded(http.StatusCreated, dockerContainer.CreateResponse{ID: "created-id"})(w, r)
-					},
-				),
+				captureCreateRequestHandler(&createRequest, "created-id"),
 				ghttp.CombineHandlers(
 					ghttp.VerifyRequest("POST", HaveSuffix("/containers/created-id/start")),
 					ghttp.RespondWith(http.StatusNoContent, nil),
@@ -489,21 +475,7 @@ var _ = Describe("the client", func() {
 
 			var createRequest dockerContainer.CreateRequest
 			mockServer.AppendHandlers(
-				ghttp.CombineHandlers(
-					ghttp.VerifyRequest("POST", HaveSuffix("/containers/create")),
-					func(w http.ResponseWriter, r *http.Request) {
-						body, readErr := io.ReadAll(r.Body)
-						if readErr != nil {
-							ghttp.RespondWith(http.StatusInternalServerError, readErr.Error())(w, r)
-							return
-						}
-						if unmarshalErr := json.Unmarshal(body, &createRequest); unmarshalErr != nil {
-							ghttp.RespondWith(http.StatusBadRequest, unmarshalErr.Error())(w, r)
-							return
-						}
-						ghttp.RespondWithJSONEncoded(http.StatusCreated, dockerContainer.CreateResponse{ID: "created-id"})(w, r)
-					},
-				),
+				captureCreateRequestHandler(&createRequest, "created-id"),
 				ghttp.CombineHandlers(
 					ghttp.VerifyRequest("POST", MatchRegexp("/networks/net[12]/disconnect")),
 					ghttp.RespondWith(http.StatusNoContent, nil),
@@ -557,21 +529,7 @@ var _ = Describe("legacy network creation flow", func() {
 			w.WriteHeader(http.StatusNoContent)
 		}
 		mockServer.AppendHandlers(
-			ghttp.CombineHandlers(
-				ghttp.VerifyRequest("POST", HaveSuffix("/containers/create")),
-				func(w http.ResponseWriter, r *http.Request) {
-					body, readErr := io.ReadAll(r.Body)
-					if readErr != nil {
-						ghttp.RespondWith(http.StatusInternalServerError, readErr.Error())(w, r)
-						return
-					}
-					if unmarshalErr := json.Unmarshal(body, &createRequest); unmarshalErr != nil {
-						ghttp.RespondWith(http.StatusBadRequest, unmarshalErr.Error())(w, r)
-						return
-					}
-					ghttp.RespondWithJSONEncoded(http.StatusCreated, dockerContainer.CreateResponse{ID: "created-id"})(w, r)
-				},
-			),
+			captureCreateRequestHandler(&createRequest, "created-id"),
 			recordNetwork,
 			recordNetwork,
 			recordNetwork,
@@ -635,6 +593,24 @@ var _ = Describe("client API version negotiation", func() {
 		Expect(apiClient.ClientVersion()).To(Equal("1.45"))
 	})
 })
+
+func captureCreateRequestHandler(createRequest *dockerContainer.CreateRequest, createdID string) http.HandlerFunc {
+	return ghttp.CombineHandlers(
+		ghttp.VerifyRequest("POST", HaveSuffix("/containers/create")),
+		func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				ghttp.RespondWith(http.StatusInternalServerError, err.Error())(w, r)
+				return
+			}
+			if err = json.Unmarshal(body, createRequest); err != nil {
+				ghttp.RespondWith(http.StatusBadRequest, err.Error())(w, r)
+				return
+			}
+			ghttp.RespondWithJSONEncoded(http.StatusCreated, dockerContainer.CreateResponse{ID: createdID})(w, r)
+		},
+	)
+}
 
 // Capture logrus output in buffer
 func captureLogrus(level logrus.Level) (func(), *gbytes.Buffer) {
