@@ -13,9 +13,7 @@
   A process for automating Docker container base image updates.
   <br/><br/>
   
-  [![Pull Request](https://github.com/mrckndt/watchtower/actions/workflows/pull-request.yml/badge.svg)](https://github.com/mrckndt/watchtower/actions/workflows/pull-request.yml)
   [![Go Reference](https://pkg.go.dev/badge/github.com/mrckndt/watchtower.svg)](https://pkg.go.dev/github.com/mrckndt/watchtower)
-  [![latest version](https://img.shields.io/github/v/tag/mrckndt/watchtower.svg)](https://github.com/mrckndt/watchtower/releases)
   [![Apache-2.0 License](https://img.shields.io/github/license/mrckndt/watchtower.svg)](https://www.apache.org/licenses/LICENSE-2.0)
   [![All Contributors](https://img.shields.io/github/all-contributors/mrckndt/watchtower)](#contributors)
   [![ghcr.io](https://img.shields.io/badge/container-ghcr.io%2Fmrckndt%2Fwatchtower-blue)](https://github.com/mrckndt/watchtower/pkgs/container/watchtower)

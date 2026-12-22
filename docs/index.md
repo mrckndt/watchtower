@@ -8,14 +8,8 @@
 <p align="center">
   A container-based solution for automating Docker container base image updates.
   <br/><br/>
-  <a href="https://github.com/mrckndt/watchtower/actions/workflows/pull-request.yml">
-    <img alt="Pull Request" src="https://github.com/mrckndt/watchtower/actions/workflows/pull-request.yml/badge.svg" />
-  </a>
   <a href="https://pkg.go.dev/github.com/mrckndt/watchtower">
     <img alt="Go Reference" src="https://pkg.go.dev/badge/github.com/mrckndt/watchtower.svg" />
-  </a>
-  <a href="https://github.com/mrckndt/watchtower/releases">
-    <img alt="latest version" src="https://img.shields.io/github/v/tag/mrckndt/watchtower.svg" />
   </a>
   <a href="https://www.apache.org/licenses/LICENSE-2.0">
     <img alt="Apache-2.0 License" src="https://img.shields.io/github/license/mrckndt/watchtower.svg" />
