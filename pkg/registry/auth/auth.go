@@ -50,15 +50,15 @@ func GetToken(container types.Container, registryAuth string) (string, error) {
 		"header": v,
 	}).Debug("Got response to challenge request")
 
-	challenge := strings.ToLower(v)
-	if strings.HasPrefix(challenge, "basic") {
+	lowerChallenge := strings.ToLower(v)
+	if strings.HasPrefix(lowerChallenge, "basic") {
 		if registryAuth == "" {
 			return "", fmt.Errorf("no credentials available")
 		}
 
 		return fmt.Sprintf("Basic %s", registryAuth), nil
 	}
-	if strings.HasPrefix(challenge, "bearer") {
+	if strings.HasPrefix(lowerChallenge, "bearer") {
 		return GetBearerHeader(v, normalizedRef, registryAuth)
 	}
 
@@ -143,7 +143,6 @@ func GetAuthURL(challenge string, imageRef ref.Named) (*url.URL, error) {
 		"service": values["service"],
 	}).Debug("Checking challenge header content")
 	if values["realm"] == "" || values["service"] == "" {
-
 		return nil, fmt.Errorf("challenge header did not include all values needed to construct an auth url")
 	}
 

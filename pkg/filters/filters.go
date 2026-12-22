@@ -110,8 +110,8 @@ func FilterByImage(images []string, baseFilter t.Filter) t.Filter {
 
 	return func(c t.FilterableContainer) bool {
 		image := c.ImageName()
-		if tagSeparator := strings.LastIndexByte(image, ':'); tagSeparator > strings.LastIndexByte(image, '/') {
-			image = image[:tagSeparator]
+		if lastColon := strings.LastIndexByte(image, ':'); lastColon > strings.LastIndexByte(image, '/') {
+			image = image[:lastColon]
 		}
 		if slices.Contains(images, image) {
 			return baseFilter(c)

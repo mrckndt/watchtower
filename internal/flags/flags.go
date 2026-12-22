@@ -658,11 +658,11 @@ func SetupLogging(f *pflag.FlagSet) error {
 	}
 
 	rawLogLevel, _ := f.GetString(`log-level`)
-	if logLevel, err := log.ParseLevel(rawLogLevel); err != nil {
+	logLevel, err := log.ParseLevel(rawLogLevel)
+	if err != nil {
 		return fmt.Errorf("invalid log level: %w", err)
-	} else {
-		log.SetLevel(logLevel)
 	}
+	log.SetLevel(logLevel)
 
 	return nil
 }

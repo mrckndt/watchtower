@@ -8,7 +8,7 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-// New is a factory function creating a new  Handler instance
+// New is a factory function creating a new Handler instance
 func New(updateFn func(images []string), updateLock chan bool) *Handler {
 	if updateLock == nil {
 		updateLock = make(chan bool, 1)
@@ -39,14 +39,8 @@ func (handle *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var images []string
-	imageQueries, found := r.URL.Query()["image"]
-	if found {
-		for _, image := range imageQueries {
-			images = append(images, strings.Split(image, ",")...)
-		}
-
-	} else {
-		images = nil
+	for _, image := range r.URL.Query()["image"] {
+		images = append(images, strings.Split(image, ",")...)
 	}
 
 	if len(images) > 0 {
