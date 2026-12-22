@@ -27,6 +27,10 @@ type Metrics struct {
 
 // NewMetric returns a Metric with the counts taken from the appropriate types.Report fields
 func NewMetric(report types.Report) *Metric {
+	if report == nil {
+		return &Metric{}
+	}
+
 	return &Metric{
 		Scanned: len(report.Scanned()),
 		// Note: This is for backwards compatibility. ideally, stale containers should be counted separately
