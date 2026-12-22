@@ -427,14 +427,23 @@ var _ = Describe("the client", func() {
 			container.containerInfo.State = &dockerContainer.State{Running: true}
 			hw, err := net.ParseMAC("02:42:ac:11:00:02")
 			Expect(err).NotTo(HaveOccurred())
+			hw2, err := net.ParseMAC("02:42:ac:11:00:03")
+			Expect(err).NotTo(HaveOccurred())
 			ip, err := netip.ParseAddr("172.17.0.2")
+			Expect(err).NotTo(HaveOccurred())
+			ip2, err := netip.ParseAddr("172.17.0.3")
 			Expect(err).NotTo(HaveOccurred())
 			container.containerInfo.NetworkSettings = &dockerContainer.NetworkSettings{
 				Networks: map[string]*network.EndpointSettings{
-					"test": {
-						Aliases:    []string{container.ID().ShortID(), "alias"},
+					"net1": {
+						Aliases:    []string{container.ID().ShortID(), "alias1"},
 						MacAddress: network.HardwareAddr(hw),
 						IPAddress:  ip,
+					},
+					"net2": {
+						Aliases:    []string{container.ID().ShortID(), "alias2"},
+						MacAddress: network.HardwareAddr(hw2),
+						IPAddress:  ip2,
 					},
 				},
 			}
@@ -452,11 +461,19 @@ var _ = Describe("the client", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(id).To(Equal(t.ContainerID("created-id")))
 			Expect(createRequest.NetworkingConfig).NotTo(BeNil())
-			ep := createRequest.NetworkingConfig.EndpointsConfig["test"]
-			Expect(ep).NotTo(BeNil())
-			Expect(ep.Aliases).To(Equal([]string{"alias"}))
-			Expect(ep.IPAddress).To(Equal(netip.Addr{}))
-			Expect(ep.MacAddress).To(Equal(network.HardwareAddr(hw)))
+			Expect(createRequest.NetworkingConfig.EndpointsConfig).To(HaveLen(2))
+
+			first := createRequest.NetworkingConfig.EndpointsConfig["net1"]
+			Expect(first).NotTo(BeNil())
+			Expect(first.Aliases).To(Equal([]string{"alias1"}))
+			Expect(first.IPAddress).To(Equal(netip.Addr{}))
+			Expect(first.MacAddress).To(Equal(network.HardwareAddr(hw)))
+
+			second := createRequest.NetworkingConfig.EndpointsConfig["net2"]
+			Expect(second).NotTo(BeNil())
+			Expect(second.Aliases).To(Equal([]string{"alias2"}))
+			Expect(second.IPAddress).To(Equal(netip.Addr{}))
+			Expect(second.MacAddress).To(Equal(network.HardwareAddr(hw2)))
 		})
 		It(`should keep the single-endpoint flow for API versions before 1.44`, func() {
 			legacyClient, err := cli.New(
@@ -551,46 +568,51 @@ var _ = Describe("legacy network creation flow", func() {
 })
 
 var _ = Describe("client API version negotiation", func() {
-	It("should negotiate down to the daemon API version", func() {
+	It("should negotiate down to the daemon API version through the Watchtower client", func() {
+		mockServer := ghttp.NewServer()
+		defer mockServer.Close()
+		mockServer.AppendHandlers(
+			ghttp.CombineHandlers(
+				ghttp.VerifyRequest("HEAD", "/_ping"),
+				ghttp.RespondWith(http.StatusOK, nil, http.Header{"Api-Version": []string{"1.44"}}),
+			),
+			ghttp.CombineHandlers(
+				ghttp.VerifyRequest("GET", HaveSuffix("/v1.44/containers/json")),
+				ghttp.RespondWithJSONEncoded(http.StatusOK, []dockerContainer.Summary{}),
+			),
+		)
+		GinkgoT().Setenv("DOCKER_HOST", mockServer.URL())
+		GinkgoT().Setenv("DOCKER_TLS_VERIFY", "")
+		GinkgoT().Setenv("DOCKER_API_VERSION", "")
+
+		client := NewClient(ClientOptions{})
+		containers, err := client.ListContainers(filters.NoFilter)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(containers).To(BeEmpty())
+
+		wrapped, ok := client.(dockerClient)
+		Expect(ok).To(BeTrue())
+		Expect(wrapped.api.ClientVersion()).To(Equal("1.44"))
+	})
+	It("should honor DOCKER_API_VERSION from the environment through the Watchtower client", func() {
 		mockServer := ghttp.NewServer()
 		defer mockServer.Close()
 		mockServer.AppendHandlers(ghttp.CombineHandlers(
-			ghttp.VerifyRequest("HEAD", "/_ping"),
-			ghttp.RespondWith(http.StatusOK, nil, http.Header{"Api-Version": []string{"1.44"}}),
+			ghttp.VerifyRequest("GET", HaveSuffix("/v1.45/containers/json")),
+			ghttp.RespondWithJSONEncoded(http.StatusOK, []dockerContainer.Summary{}),
 		))
-		apiClient, err := cli.New(
-			cli.WithHost(mockServer.URL()),
-			cli.WithHTTPClient(mockServer.HTTPTestServer.Client()),
-		)
-		Expect(err).NotTo(HaveOccurred())
-		_, err = apiClient.Ping(context.Background(), cli.PingOptions{NegotiateAPIVersion: true})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(apiClient.ClientVersion()).To(Equal("1.44"))
-	})
-	It("should keep an explicitly configured API version", func() {
-		mockServer := ghttp.NewServer()
-		defer mockServer.Close()
-		mockServer.AppendHandlers(ghttp.CombineHandlers(
-			ghttp.VerifyRequest("HEAD", "/_ping"),
-			ghttp.RespondWith(http.StatusOK, nil, http.Header{"Api-Version": []string{"1.44"}}),
-		))
-		apiClient, err := cli.New(
-			cli.WithHost(mockServer.URL()),
-			cli.WithHTTPClient(mockServer.HTTPTestServer.Client()),
-			cli.WithAPIVersion("1.50"),
-		)
-		Expect(err).NotTo(HaveOccurred())
-		_, err = apiClient.Ping(context.Background(), cli.PingOptions{NegotiateAPIVersion: true})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(apiClient.ClientVersion()).To(Equal("1.50"))
-	})
-	It("should honor DOCKER_API_VERSION from the environment", func() {
-		GinkgoT().Setenv("DOCKER_HOST", "unix:///var/run/docker.sock")
+		GinkgoT().Setenv("DOCKER_HOST", mockServer.URL())
 		GinkgoT().Setenv("DOCKER_TLS_VERIFY", "")
 		GinkgoT().Setenv("DOCKER_API_VERSION", "1.45")
-		apiClient, err := cli.New(cli.FromEnv)
+
+		client := NewClient(ClientOptions{})
+		containers, err := client.ListContainers(filters.NoFilter)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(apiClient.ClientVersion()).To(Equal("1.45"))
+		Expect(containers).To(BeEmpty())
+
+		wrapped, ok := client.(dockerClient)
+		Expect(ok).To(BeTrue())
+		Expect(wrapped.api.ClientVersion()).To(Equal("1.45"))
 	})
 })
 

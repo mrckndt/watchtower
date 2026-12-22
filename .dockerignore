@@ -3,13 +3,9 @@
 .tmp
 research
 docs
-grafana
-prometheus
-scripts
 dist
 vendor
 watchtower
 watchtower.exe
-oryxBuildBinary
 coverage.out
 *.coverprofile
