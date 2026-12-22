@@ -3,27 +3,21 @@ package update
 import (
 	"io"
 	"net/http"
-	"os"
 	"strings"
 
 	log "github.com/sirupsen/logrus"
 )
 
-var (
-	lock chan bool
-)
-
 // New is a factory function creating a new  Handler instance
 func New(updateFn func(images []string), updateLock chan bool) *Handler {
-	if updateLock != nil {
-		lock = updateLock
-	} else {
-		lock = make(chan bool, 1)
-		lock <- true
+	if updateLock == nil {
+		updateLock = make(chan bool, 1)
+		updateLock <- true
 	}
 
 	return &Handler{
 		fn:   updateFn,
+		lock: updateLock,
 		Path: "/v1/update",
 	}
 }
@@ -31,6 +25,7 @@ func New(updateFn func(images []string), updateLock chan bool) *Handler {
 // Handler is an API handler used for triggering container update scans
 type Handler struct {
 	fn   func(images []string)
+	lock chan bool
 	Path string
 }
 
@@ -38,9 +33,8 @@ type Handler struct {
 func (handle *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 	log.Info("Updates triggered by HTTP API request.")
 
-	_, err := io.Copy(os.Stdout, r.Body)
-	if err != nil {
-		log.Println(err)
+	if _, err := io.Copy(io.Discard, r.Body); err != nil {
+		log.Error(err)
 		return
 	}
 
@@ -56,17 +50,16 @@ func (handle *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(images) > 0 {
-		chanValue := <-lock
-		defer func() { lock <- chanValue }()
+		chanValue := <-handle.lock
+		defer func() { handle.lock <- chanValue }()
 		handle.fn(images)
 	} else {
 		select {
-		case chanValue := <-lock:
-			defer func() { lock <- chanValue }()
+		case chanValue := <-handle.lock:
+			defer func() { handle.lock <- chanValue }()
 			handle.fn(images)
 		default:
 			log.Debug("Skipped. Another update already running.")
 		}
 	}
-
 }
