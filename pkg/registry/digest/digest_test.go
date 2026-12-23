@@ -9,6 +9,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/onsi/gomega/ghttp"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
@@ -120,6 +121,24 @@ var _ = Describe("Digests", func() {
 			Expect(server.ReceivedRequests()).Should(HaveLen(1))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(dig).To(Equal(mockDigest))
+		})
+	})
+	When("requesting a digest over TLS", func() {
+		var server *httptest.Server
+		BeforeEach(func() {
+			server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set(digest.ContentDigestHeader, mockDigest)
+				w.WriteHeader(http.StatusOK)
+			}))
+		})
+		AfterEach(func() {
+			server.Close()
+		})
+		It("should verify the registry certificate", func() {
+			dig, err := digest.GetDigest(server.URL, "token")
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("certificate"))
+			Expect(dig).To(BeEmpty())
 		})
 	})
 })
