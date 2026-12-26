@@ -22,7 +22,7 @@ import (
 	"github.com/mrckndt/watchtower/pkg/metrics"
 	"github.com/mrckndt/watchtower/pkg/notifications"
 	t "github.com/mrckndt/watchtower/pkg/types"
-	"github.com/robfig/cron"
+	"github.com/robfig/cron/v3"
 	log "github.com/sirupsen/logrus"
 
 	"github.com/spf13/cobra"
@@ -315,8 +315,8 @@ func runUpgradesOnSchedule(c *cobra.Command, filter t.Filter, filtering string, 
 		lock <- true
 	}
 
-	scheduler := cron.New()
-	err := scheduler.AddFunc(
+	scheduler := newCronScheduler()
+	_, err := scheduler.AddFunc(
 		scheduleSpec,
 		func() {
 			select {
@@ -354,6 +354,10 @@ func runUpgradesOnSchedule(c *cobra.Command, filter t.Filter, filtering string, 
 	log.Info("Waiting for running update to be finished...")
 	<-lock
 	return nil
+}
+
+func newCronScheduler() *cron.Cron {
+	return cron.New(cron.WithSeconds())
 }
 
 func runUpdatesWithNotifications(filter t.Filter) *metrics.Metric {
