@@ -434,7 +434,10 @@ Environment Variable: WATCHTOWER_WARN_ON_HEAD_FAILURE
 
 ## Health check
 
-Returns a success exit code to enable usage with Docker `HEALTHCHECK`. The probe performs a bounded readiness check against the Docker daemon and, when the HTTP API is enabled, probes the local HTTP API listener on port `8080`.
+Returns a success exit code to enable usage with Docker `HEALTHCHECK`. The probe performs a bounded readiness check against the Docker daemon. When the HTTP API is enabled through environment variables visible to the health-check process (`WATCHTOWER_HTTP_API_UPDATE=true` or `WATCHTOWER_HTTP_API_METRICS=true`, with `WATCHTOWER_HTTP_API_TOKEN` set), it also probes the local HTTP API listener on port `8080`.
+
+!!! note "HTTP API probe visibility"
+    The built-in image `HEALTHCHECK` runs `/watchtower --health-check` without the main container's command-line flags. Enabling the HTTP API only with flags such as `--http-api-update` or `--http-api-metrics` is not visible to the health check, so it only checks the Docker daemon. To have the built-in health check probe the API listener, enable the API and set its token through `WATCHTOWER_HTTP_API_UPDATE` / `WATCHTOWER_HTTP_API_METRICS` and `WATCHTOWER_HTTP_API_TOKEN`.
 
 !!! note "Only for HEALTHCHECK use"
     Never put this on the main container executable command line as it is only meant to be run from docker HEALTHCHECK. Running it as the main watchtower process (PID 1) fails.

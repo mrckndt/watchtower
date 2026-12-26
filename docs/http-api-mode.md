@@ -4,7 +4,7 @@ Watchtower provides an HTTP API mode that enables an HTTP endpoint that can be r
 
 ---
 
-To enable this mode, use the flag `--http-api-update`. For example, in a Docker Compose config file:
+To enable this mode, use the flag `--http-api-update` or set `WATCHTOWER_HTTP_API_UPDATE=true`. For example, in a Docker Compose config file:
 
 ```yaml
 version: '3'
@@ -19,14 +19,18 @@ services:
     image: ghcr.io/mrckndt/watchtower
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-    command: --debug --http-api-update
+    command: --debug
     environment:
+      - WATCHTOWER_HTTP_API_UPDATE=true
       - WATCHTOWER_HTTP_API_TOKEN=mytoken
     labels:
       - "com.centurylinklabs.watchtower.enable=false"
     ports:
       - 8080:8080
 ```
+
+!!! note "Built-in health check"
+    The image's built-in `HEALTHCHECK` runs `/watchtower --health-check` without the main container's command-line flags, so it does not see `--http-api-update` or `--http-api-metrics`. Enabling the API through `WATCHTOWER_HTTP_API_UPDATE=true` or `WATCHTOWER_HTTP_API_METRICS=true` (with `WATCHTOWER_HTTP_API_TOKEN` set) is therefore preferred when the built-in health check should probe the API listener; otherwise it checks only the Docker daemon.
 
 By default, enabling this mode prevents periodic polls (i.e. what is specified using `--interval` or `--schedule`). To run periodic updates regardless, pass `--http-api-periodic-polls`.
 
