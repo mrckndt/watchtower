@@ -7,88 +7,52 @@ type FilterableContainer struct {
 	mock.Mock
 }
 
+func boolReturn(ret mock.Arguments, index int) bool {
+	if fn, ok := ret.Get(index).(func() bool); ok {
+		return fn()
+	}
+	if value, ok := ret.Get(index).(bool); ok {
+		return value
+	}
+	return false
+}
+
+func stringReturn(ret mock.Arguments, index int) string {
+	if fn, ok := ret.Get(index).(func() string); ok {
+		return fn()
+	}
+	if value, ok := ret.Get(index).(string); ok {
+		return value
+	}
+	return ""
+}
+
 // Enabled provides a mock function with given fields:
 func (_m *FilterableContainer) Enabled() (bool, bool) {
 	ret := _m.Called()
-
-	var r0 bool
-	if rf, ok := ret.Get(0).(func() bool); ok {
-		r0 = rf()
-	} else {
-		r0 = ret.Get(0).(bool)
-	}
-
-	var r1 bool
-	if rf, ok := ret.Get(1).(func() bool); ok {
-		r1 = rf()
-	} else {
-		r1 = ret.Get(1).(bool)
-	}
-
-	return r0, r1
+	return boolReturn(ret, 0), boolReturn(ret, 1)
 }
 
 // IsWatchtower provides a mock function with given fields:
 func (_m *FilterableContainer) IsWatchtower() bool {
 	ret := _m.Called()
-
-	var r0 bool
-	if rf, ok := ret.Get(0).(func() bool); ok {
-		r0 = rf()
-	} else {
-		r0 = ret.Get(0).(bool)
-	}
-
-	return r0
+	return boolReturn(ret, 0)
 }
 
 // Name provides a mock function with given fields:
 func (_m *FilterableContainer) Name() string {
 	ret := _m.Called()
-
-	var r0 string
-	if rf, ok := ret.Get(0).(func() string); ok {
-		r0 = rf()
-	} else {
-		r0 = ret.Get(0).(string)
-	}
-
-	return r0
+	return stringReturn(ret, 0)
 }
 
 // Scope provides a mock function with given fields:
 func (_m *FilterableContainer) Scope() (string, bool) {
 	ret := _m.Called()
-
-	var r0 string
-
-	if rf, ok := ret.Get(0).(func() string); ok {
-		r0 = rf()
-	} else {
-		r0 = ret.Get(0).(string)
-	}
-
-	var r1 bool
-
-	if rf, ok := ret.Get(1).(func() bool); ok {
-		r1 = rf()
-	} else {
-		r1 = ret.Get(1).(bool)
-	}
-
-	return r0, r1
+	return stringReturn(ret, 0), boolReturn(ret, 1)
 }
 
 // ImageName provides a mock function with given fields:
 func (_m *FilterableContainer) ImageName() string {
 	ret := _m.Called()
-
-	var r0 string
-	if rf, ok := ret.Get(0).(func() string); ok {
-		r0 = rf()
-	} else {
-		r0 = ret.Get(0).(string)
-	}
-
-	return r0
+	return stringReturn(ret, 0)
 }

@@ -4,11 +4,19 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strings"
 
 	"github.com/mrckndt/watchtower/pkg/types"
 )
 
-var dockerContainerPattern = regexp.MustCompile(`[0-9]+:.*:/docker/([a-f|0-9]{64})`)
+var (
+	dockerContainerPattern    *regexp.Regexp
+	dockerContainerPatternErr error
+)
+
+func init() {
+	dockerContainerPattern, dockerContainerPatternErr = regexp.Compile(`^[0-9]+:[^:]*:.*(?:/docker/|/docker-)([0-9a-fA-F]{64})(?:\.scope)?$`)
+}
 
 // GetRunningContainerID tries to resolve the current container ID from the current process cgroup information
 func GetRunningContainerID() (cid types.ContainerID, err error) {
@@ -21,9 +29,14 @@ func GetRunningContainerID() (cid types.ContainerID, err error) {
 }
 
 func getRunningContainerIDFromString(s string) types.ContainerID {
-	matches := dockerContainerPattern.FindStringSubmatch(s)
-	if len(matches) < 2 {
+	if dockerContainerPatternErr != nil {
 		return ""
 	}
-	return types.ContainerID(matches[1])
+	for line := range strings.SplitSeq(s, "\n") {
+		matches := dockerContainerPattern.FindStringSubmatch(strings.TrimSpace(line))
+		if len(matches) >= 2 {
+			return types.ContainerID(matches[1])
+		}
+	}
+	return ""
 }

@@ -7,8 +7,6 @@ import (
 	"os"
 
 	cliconfig "github.com/docker/cli/cli/config"
-	"github.com/docker/cli/cli/config/configfile"
-	"github.com/docker/cli/cli/config/credentials"
 	"github.com/docker/cli/cli/config/types"
 	"github.com/mrckndt/watchtower/pkg/registry/helpers"
 	log "github.com/sirupsen/logrus"
@@ -66,10 +64,13 @@ func EncodedConfigAuth(imageRef string) (string, error) {
 		log.Errorf("Unable to find default config file: %s", err)
 		return "", err
 	}
-	credStore := CredentialsStore(*configFile)
-	auth, _ := credStore.Get(server) // returns (types.AuthConfig{}) if server not in credStore
+	auth, err := configFile.GetAuthConfig(server)
+	if err != nil {
+		log.WithError(err).WithField("registry", server).Error("Unable to resolve registry credentials")
+		return "", err
+	}
 
-	if auth == (types.AuthConfig{}) {
+	if auth.Username == "" && auth.Password == "" && auth.IdentityToken == "" && auth.RegistryToken == "" {
 		log.WithField("config_file", configFile.Filename).Debugf("No credentials for %s found", server)
 		return "", nil
 	}
@@ -77,15 +78,6 @@ func EncodedConfigAuth(imageRef string) (string, error) {
 	// CREDENTIAL: Uncomment to log docker config password
 	// log.Tracef("Using auth password %s", auth.Password)
 	return EncodeAuth(auth)
-}
-
-// CredentialsStore returns a new credentials store based
-// on the settings provided in the configuration file.
-func CredentialsStore(configFile configfile.ConfigFile) credentials.Store {
-	if configFile.CredentialsStore != "" {
-		return credentials.NewNativeStore(&configFile, configFile.CredentialsStore)
-	}
-	return credentials.NewFileStore(&configFile)
 }
 
 // EncodeAuth Base64 encode an AuthConfig struct for transmission over HTTP

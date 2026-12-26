@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	dockerContainer "github.com/moby/moby/api/types/container"
 	"github.com/mrckndt/watchtower/internal/actions"
 	"github.com/mrckndt/watchtower/internal/actions/mocks"
 	tp "github.com/mrckndt/watchtower/pkg/types"
@@ -13,8 +14,9 @@ import (
 
 type recordingClient struct {
 	mocks.MockClient
-	actions      []string
-	stopFailures map[string]error
+	actions        []string
+	stopFailures   map[string]error
+	renameFailures map[string]error
 }
 
 func newRecordingClient(containers []tp.Container, staleness map[string]bool) *recordingClient {
@@ -23,7 +25,8 @@ func newRecordingClient(containers []tp.Container, staleness map[string]bool) *r
 			Containers: containers,
 			Staleness:  staleness,
 		}, false, false),
-		stopFailures: map[string]error{},
+		stopFailures:   map[string]error{},
+		renameFailures: map[string]error{},
 	}
 }
 
@@ -49,6 +52,11 @@ func (c *recordingClient) StopContainer(cont tp.Container, _ time.Duration) erro
 func (c *recordingClient) StartContainer(cont tp.Container) (tp.ContainerID, error) {
 	c.actions = append(c.actions, "start:"+cont.Name())
 	return tp.ContainerID("new-" + string(cont.ID())), nil
+}
+
+func (c *recordingClient) RenameContainer(cont tp.Container, newName string) error {
+	c.actions = append(c.actions, "rename:"+cont.Name()+":"+newName)
+	return c.renameFailures[cont.Name()]
 }
 
 func (c *recordingClient) RemoveImageByID(id tp.ImageID) error {
@@ -116,4 +124,29 @@ func TestUpdatePreservesCleanupOrdering(t *testing.T) {
 			"remove:image-a:latest",
 		}, client.actions)
 	})
+}
+
+func TestRenameFailureMarksWatchtowerFailed(t *testing.T) {
+	watchtower := mocks.CreateMockContainerWithConfig(
+		"wt-id",
+		"watchtower",
+		"watchtower:latest",
+		true,
+		false,
+		time.Now(),
+		&dockerContainer.Config{
+			Image:  "watchtower:latest",
+			Labels: map[string]string{"com.centurylinklabs.watchtower": "true"},
+		},
+	)
+	client := newRecordingClient([]tp.Container{watchtower}, nil)
+	client.renameFailures["watchtower"] = errors.New("rename failed")
+
+	report, err := actions.Update(client, tp.UpdateParams{})
+	require.NoError(t, err)
+	require.Len(t, report.Failed(), 1)
+	require.Equal(t, "Failed", report.Failed()[0].State())
+	require.Contains(t, report.Failed()[0].Error(), "rename failed")
+	require.Equal(t, 1, len(client.actions))
+	require.Contains(t, client.actions[0], "rename:watchtower:")
 }

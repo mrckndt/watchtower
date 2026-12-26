@@ -20,10 +20,13 @@ import (
 )
 
 func getMockJSONFile(relPath string) ([]byte, error) {
-	absPath, _ := filepath.Abs(relPath)
+	absPath, err := filepath.Abs(relPath)
+	if err != nil {
+		return nil, fmt.Errorf("resolve mock JSON path %q: %w", relPath, err)
+	}
 	buf, err := os.ReadFile(absPath)
 	if err != nil {
-		return nil, fmt.Errorf("mock JSON file %q not found: %e", absPath, err)
+		return nil, fmt.Errorf("mock JSON file %q not found: %w", absPath, err)
 	}
 	return buf, nil
 }
@@ -238,7 +241,9 @@ func RemoveContainerHandler(containerID string, found FoundStatus) http.HandlerF
 }
 
 func containerNotFoundResponse(containerID string) http.HandlerFunc {
-	return ghttp.RespondWithJSONEncoded(http.StatusNotFound, struct{ message string }{message: "No such container: " + string(containerID)})
+	return ghttp.RespondWithJSONEncoded(http.StatusNotFound, map[string]string{
+		"message": "No such container: " + string(containerID),
+	})
 }
 
 var noContentStatusResponse = ghttp.RespondWith(http.StatusNoContent, nil)
@@ -268,8 +273,8 @@ func RemoveImageHandler(imagesWithParents map[string][]string) http.HandlerFunc 
 				}
 				ghttp.RespondWithJSONEncoded(http.StatusOK, items)(w, r)
 			} else {
-				ghttp.RespondWithJSONEncoded(http.StatusNotFound, struct{ message string }{
-					message: "Something went wrong.",
+				ghttp.RespondWithJSONEncoded(http.StatusNotFound, map[string]string{
+					"message": "Something went wrong.",
 				})(w, r)
 			}
 		},

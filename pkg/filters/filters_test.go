@@ -47,6 +47,24 @@ func TestFilterByNames(t *testing.T) {
 	container.AssertExpectations(t)
 }
 
+func TestFilterByNamesEmptyContainerName(t *testing.T) {
+	filter := FilterByNames([]string{"test"}, NoFilter)
+	container := new(mocks.FilterableContainer)
+	container.On("Name").Return("")
+	assert.NotPanics(t, func() {
+		assert.False(t, filter(container))
+	})
+	container.AssertExpectations(t)
+
+	disableFilter := FilterByDisableNames([]string{"test"}, NoFilter)
+	container = new(mocks.FilterableContainer)
+	container.On("Name").Return("")
+	assert.NotPanics(t, func() {
+		assert.True(t, disableFilter(container))
+	})
+	container.AssertExpectations(t)
+}
+
 func TestFilterByNamesRegex(t *testing.T) {
 	names := []string{`ba(b|ll)oon`}
 
@@ -141,7 +159,7 @@ func TestFilterByNoneScope(t *testing.T) {
 func TestBuildFilterNoneScope(t *testing.T) {
 	filter, desc := BuildFilter(nil, nil, false, "none")
 
-	assert.Contains(t, desc, "without a scope")
+	assert.Equal(t, "Only checking containers without a scope", desc)
 
 	scoped := new(mocks.FilterableContainer)
 	scoped.On("Enabled").Return(false, false)
@@ -217,6 +235,24 @@ func TestFilterByImage(t *testing.T) {
 	container.On("ImageName").Return("localhost:5000/team/app:1.2")
 	assert.True(t, FilterByImage([]string{"localhost:5000/team/app"}, NoFilter)(container))
 	assert.False(t, FilterByImage([]string{"localhost"}, NoFilter)(container))
+	container.AssertExpectations(t)
+
+	container = new(mocks.FilterableContainer)
+	container.On("ImageName").Return("repo@sha256:abc")
+	assert.True(t, FilterByImage([]string{"repo"}, NoFilter)(container))
+	container.AssertExpectations(t)
+
+	container = new(mocks.FilterableContainer)
+	container.On("ImageName").Return("localhost:5000/team/app@sha256:abc")
+	assert.True(t, FilterByImage([]string{"localhost:5000/team/app"}, NoFilter)(container))
+	container.AssertExpectations(t)
+}
+
+func TestFilterByImageEmptySlice(t *testing.T) {
+	filter := FilterByImage([]string{}, NoFilter)
+	assert.NotNil(t, filter)
+	container := new(mocks.FilterableContainer)
+	assert.True(t, filter(container))
 	container.AssertExpectations(t)
 }
 

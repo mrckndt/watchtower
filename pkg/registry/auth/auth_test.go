@@ -1,6 +1,8 @@
 package auth_test
 
 import (
+	"context"
+	"encoding/base64"
 	"fmt"
 	"net/url"
 	"os"
@@ -57,8 +59,8 @@ var _ = Describe("the auth module", func() {
 	Describe("GetToken", func() {
 		It("should parse the token from the response",
 			SkipIfCredentialsEmpty(GHCRCredentials, func() {
-				creds := fmt.Sprintf("%s:%s", GHCRCredentials.Username, GHCRCredentials.Password)
-				token, err := auth.GetToken(mockContainer, creds)
+				creds := base64.StdEncoding.EncodeToString([]byte(fmt.Sprintf("%s:%s", GHCRCredentials.Username, GHCRCredentials.Password)))
+				token, err := auth.GetToken(context.Background(), mockContainer, creds)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(token).NotTo(Equal(""))
 			}),
@@ -153,19 +155,25 @@ var _ = Describe("the auth module", func() {
 			expected := url.URL{Host: "ghcr.io", Scheme: "https", Path: "/v2/"}
 			imageRef, err := ref.ParseNormalizedNamed("ghcr.io/mrckndt/watchtower:latest")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(auth.GetChallengeURL(imageRef)).To(Equal(expected))
+			URL, err := auth.GetChallengeURL(imageRef)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(URL).To(Equal(expected))
 		})
 		It("should assume Docker Hub for image refs with no explicit registry", func() {
 			expected := url.URL{Host: "index.docker.io", Scheme: "https", Path: "/v2/"}
 			imageRef, err := ref.ParseNormalizedNamed("mrckndt/watchtower:latest")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(auth.GetChallengeURL(imageRef)).To(Equal(expected))
+			URL, err := auth.GetChallengeURL(imageRef)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(URL).To(Equal(expected))
 		})
 		It("should use index.docker.io if the image ref specifies docker.io", func() {
 			expected := url.URL{Host: "index.docker.io", Scheme: "https", Path: "/v2/"}
 			imageRef, err := ref.ParseNormalizedNamed("docker.io/mrckndt/watchtower:latest")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(auth.GetChallengeURL(imageRef)).To(Equal(expected))
+			URL, err := auth.GetChallengeURL(imageRef)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(URL).To(Equal(expected))
 		})
 	})
 })

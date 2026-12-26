@@ -19,12 +19,12 @@ func (c ByCreated) Swap(i, j int) { c[i], c[j] = c[j], c[i] }
 func (c ByCreated) Less(i, j int) bool {
 	t1, err := time.Parse(time.RFC3339Nano, c[i].ContainerInfo().Created)
 	if err != nil {
-		t1 = time.Now()
+		t1 = time.Time{}
 	}
 
-	t2, _ := time.Parse(time.RFC3339Nano, c[j].ContainerInfo().Created)
+	t2, err := time.Parse(time.RFC3339Nano, c[j].ContainerInfo().Created)
 	if err != nil {
-		t1 = time.Now()
+		t2 = time.Time{}
 	}
 
 	return t1.Before(t2)
@@ -96,13 +96,10 @@ func (ds *dependencySorter) findUnvisited(name string) *types.Container {
 }
 
 func (ds *dependencySorter) removeUnvisited(c types.Container) {
-	var idx int
 	for i := range ds.unvisited {
 		if ds.unvisited[i].Name() == c.Name() {
-			idx = i
-			break
+			ds.unvisited = append(ds.unvisited[:i], ds.unvisited[i+1:]...)
+			return
 		}
 	}
-
-	ds.unvisited = append(ds.unvisited[0:idx], ds.unvisited[idx+1:]...)
 }

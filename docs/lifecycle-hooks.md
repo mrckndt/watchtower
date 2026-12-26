@@ -51,8 +51,7 @@ the `docker run` command line:
     ```
 
 ### Timeouts
-The timeout for all lifecycle commands is 60 seconds. After that, a timeout will
-occur, forcing Watchtower to continue the update loop.
+The timeout for all lifecycle commands is 60 seconds. The timeout covers both command execution and reading its output; after that, a timeout will occur, forcing Watchtower to continue the update loop.
 
 #### Pre- or Post-update timeouts
 

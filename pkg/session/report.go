@@ -73,12 +73,19 @@ func NewReport(progress Progress) types.Report {
 	}
 
 	for _, update := range progress {
+		if update == nil {
+			continue
+		}
 		if update.state == SkippedState {
 			report.skipped = append(report.skipped, update)
 			continue
 		}
 
 		report.scanned = append(report.scanned, update)
+		if update.state == FailedState {
+			report.failed = append(report.failed, update)
+			continue
+		}
 		if update.newImage == update.oldImage {
 			update.state = FreshState
 			report.fresh = append(report.fresh, update)
@@ -88,8 +95,6 @@ func NewReport(progress Progress) types.Report {
 		switch update.state {
 		case UpdatedState:
 			report.updated = append(report.updated, update)
-		case FailedState:
-			report.failed = append(report.failed, update)
 		default:
 			update.state = StaleState
 			report.stale = append(report.stale, update)

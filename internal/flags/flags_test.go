@@ -71,9 +71,9 @@ func TestEnvConfig_API_VERSIONFromEnvironment(t *testing.T) {
 
 func TestGetSecretsFromFilesWithString(t *testing.T) {
 	value := "supersecretstring"
-	t.Setenv("WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PASSWORD", value)
+	t.Setenv("WATCHTOWER_HTTP_API_TOKEN", value)
 
-	testGetSecretsFromFiles(t, "notification-email-server-password", value)
+	testGetSecretsFromFiles(t, "http-api-token", value)
 }
 
 func TestGetSecretsFromFilesWithFile(t *testing.T) {
@@ -88,9 +88,9 @@ func TestGetSecretsFromFilesWithFile(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, file.Close())
 
-	t.Setenv("WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PASSWORD", file.Name())
+	t.Setenv("WATCHTOWER_HTTP_API_TOKEN", file.Name())
 
-	testGetSecretsFromFiles(t, "notification-email-server-password", value)
+	testGetSecretsFromFiles(t, "http-api-token", value)
 }
 
 func TestGetSliceSecretsFromFiles(t *testing.T) {
@@ -118,7 +118,7 @@ func testGetSecretsFromFiles(t *testing.T, flagName string, expected string, arg
 	RegisterSystemFlags(cmd)
 	RegisterNotificationFlags(cmd)
 	require.NoError(t, cmd.ParseFlags(args))
-	GetSecretsFromFiles(cmd)
+	require.NoError(t, GetSecretsFromFiles(cmd))
 	flag := cmd.PersistentFlags().Lookup(flagName)
 	require.NotNil(t, flag)
 	value := flag.Value.String()
@@ -147,7 +147,6 @@ func TestIsFile(t *testing.T) {
 }
 
 func TestProcessFlagAliases(t *testing.T) {
-	logrus.StandardLogger().ExitFunc = func(_ int) { t.FailNow() }
 	cmd := new(cobra.Command)
 	SetDefaults()
 	RegisterDockerFlags(cmd)
@@ -160,7 +159,7 @@ func TestProcessFlagAliases(t *testing.T) {
 		`--trace`,
 	}))
 	flags := cmd.Flags()
-	ProcessFlagAliases(flags)
+	require.NoError(t, ProcessFlagAliases(flags))
 
 	urls, _ := flags.GetStringArray(`notification-url`)
 	assert.Contains(t, urls, `logger://`)
@@ -192,7 +191,7 @@ func TestProcessFlagAliasesLogLevelFromEnvironment(t *testing.T) {
 
 	require.NoError(t, cmd.ParseFlags([]string{}))
 	flags := cmd.Flags()
-	ProcessFlagAliases(flags)
+	require.NoError(t, ProcessFlagAliases(flags))
 
 	logLevel, _ := flags.GetString(`log-level`)
 	assert.Equal(t, `debug`, logLevel)
@@ -263,7 +262,6 @@ func TestLogLevelFlag(t *testing.T) {
 }
 
 func TestProcessFlagAliasesSchedAndInterval(t *testing.T) {
-	logrus.StandardLogger().ExitFunc = func(_ int) { panic(`FATAL`) }
 	cmd := new(cobra.Command)
 	SetDefaults()
 	RegisterDockerFlags(cmd)
@@ -272,10 +270,7 @@ func TestProcessFlagAliasesSchedAndInterval(t *testing.T) {
 
 	require.NoError(t, cmd.ParseFlags([]string{`--schedule`, `@hourly`, `--interval`, `10`}))
 	flags := cmd.Flags()
-
-	assert.PanicsWithValue(t, `FATAL`, func() {
-		ProcessFlagAliases(flags)
-	})
+	require.Error(t, ProcessFlagAliases(flags))
 }
 
 func TestProcessFlagAliasesScheduleFromEnvironment(t *testing.T) {
@@ -290,14 +285,13 @@ func TestProcessFlagAliasesScheduleFromEnvironment(t *testing.T) {
 
 	require.NoError(t, cmd.ParseFlags([]string{}))
 	flags := cmd.Flags()
-	ProcessFlagAliases(flags)
+	require.NoError(t, ProcessFlagAliases(flags))
 
 	sched, _ := flags.GetString(`schedule`)
 	assert.Equal(t, `@hourly`, sched)
 }
 
 func TestProcessFlagAliasesInvalidPorcelaineVersion(t *testing.T) {
-	logrus.StandardLogger().ExitFunc = func(_ int) { panic(`FATAL`) }
 	cmd := new(cobra.Command)
 	SetDefaults()
 	RegisterDockerFlags(cmd)
@@ -306,26 +300,129 @@ func TestProcessFlagAliasesInvalidPorcelaineVersion(t *testing.T) {
 
 	require.NoError(t, cmd.ParseFlags([]string{`--porcelain`, `cowboy`}))
 	flags := cmd.Flags()
+	require.Error(t, ProcessFlagAliases(flags))
+}
 
-	assert.PanicsWithValue(t, `FATAL`, func() {
-		ProcessFlagAliases(flags)
+func TestGetSecretsFromFilesMissingFlag(t *testing.T) {
+	flagSet := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	err := getSecretFromFile(flagSet, "missing-secret-flag")
+	require.Error(t, err)
+}
+
+func TestGetSecretsFromFilesErrorsDoNotReplaceSecrets(t *testing.T) {
+	t.Run("unreadable scalar secret", func(t *testing.T) {
+		dir := t.TempDir()
+		cmd := new(cobra.Command)
+		SetDefaults()
+		RegisterSystemFlags(cmd)
+		RegisterNotificationFlags(cmd)
+		require.NoError(t, cmd.ParseFlags([]string{`--http-api-token`, dir}))
+		require.Error(t, GetSecretsFromFiles(cmd))
+		value, err := cmd.PersistentFlags().GetString("http-api-token")
+		require.NoError(t, err)
+		require.Equal(t, dir, value)
+	})
+
+	t.Run("overlong line in slice secret", func(t *testing.T) {
+		file, err := os.CreateTemp(t.TempDir(), "watchtower-")
+		require.NoError(t, err)
+		_, err = file.WriteString(strings.Repeat("x", 70*1024))
+		require.NoError(t, err)
+		require.NoError(t, file.Close())
+
+		cmd := new(cobra.Command)
+		SetDefaults()
+		RegisterSystemFlags(cmd)
+		RegisterNotificationFlags(cmd)
+		require.NoError(t, cmd.ParseFlags([]string{
+			`--notification-url`, "logger://",
+			`--notification-url`, file.Name(),
+		}))
+		require.Error(t, GetSecretsFromFiles(cmd))
+		urls, err := cmd.PersistentFlags().GetStringArray("notification-url")
+		require.NoError(t, err)
+		require.Equal(t, []string{"logger://", file.Name()}, urls)
+	})
+
+	t.Run("directory in slice secret", func(t *testing.T) {
+		dir := t.TempDir()
+		cmd := new(cobra.Command)
+		SetDefaults()
+		RegisterSystemFlags(cmd)
+		RegisterNotificationFlags(cmd)
+		require.NoError(t, cmd.ParseFlags([]string{`--notification-url`, dir}))
+		require.Error(t, GetSecretsFromFiles(cmd))
+		urls, err := cmd.PersistentFlags().GetStringArray("notification-url")
+		require.NoError(t, err)
+		require.Equal(t, []string{dir}, urls)
 	})
 }
 
+func TestEnvConfig_ExplicitFalseAndEmptyOverrideEnvironment(t *testing.T) {
+	viper.Reset()
+	t.Setenv("DOCKER_HOST", "tcp://env-host:2376")
+	t.Setenv("DOCKER_TLS_VERIFY", "1")
+	t.Setenv("DOCKER_API_VERSION", "1.44")
+
+	cmd := new(cobra.Command)
+	SetDefaults()
+	RegisterDockerFlags(cmd)
+	require.NoError(t, cmd.ParseFlags([]string{
+		"--host", "",
+		"--tlsverify=false",
+		"--api-version", "",
+	}))
+	require.NoError(t, EnvConfig(cmd))
+
+	assert.Equal(t, "", os.Getenv("DOCKER_HOST"))
+	assert.Equal(t, "", os.Getenv("DOCKER_TLS_VERIFY"))
+	assert.Equal(t, "", os.Getenv("DOCKER_API_VERSION"))
+}
+
+func TestRejectLegacyNotificationEnv(t *testing.T) {
+	t.Setenv("WATCHTOWER_NOTIFICATIONS", "slack")
+	t.Setenv("WATCHTOWER_NOTIFICATION_SLACK_HOOK_URL", "https://example.invalid")
+	err := RejectLegacyNotificationEnv()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "WATCHTOWER_NOTIFICATIONS")
+	assert.Contains(t, err.Error(), "WATCHTOWER_NOTIFICATION_URL")
+
+	t.Setenv("WATCHTOWER_NOTIFICATIONS", "")
+	t.Setenv("WATCHTOWER_NOTIFICATION_SLACK_HOOK_URL", "")
+	t.Setenv("WATCHTOWER_NOTIFICATION_URL", "logger://")
+	require.NoError(t, RejectLegacyNotificationEnv())
+}
+
+func TestLegacyNotificationFlagsAreRemoved(t *testing.T) {
+	cmd := new(cobra.Command)
+	RegisterNotificationFlags(cmd)
+	for _, name := range []string{
+		"notifications",
+		"notification-email-from",
+		"notification-email-server-tls-skip-verify",
+		"notification-slack-hook-url",
+		"notification-msteams-hook",
+		"notification-gotify-url",
+		"notification-gotify-tls-skip-verify",
+	} {
+		assert.Nil(t, cmd.PersistentFlags().Lookup(name), "legacy flag %q should be removed", name)
+	}
+	for _, name := range []string{
+		"notification-url",
+		"notification-template",
+		"notification-report",
+		"notifications-level",
+		"notifications-delay",
+		"notifications-hostname",
+		"notification-title-tag",
+		"notification-skip-title",
+		"notification-log-stdout",
+	} {
+		assert.NotNil(t, cmd.PersistentFlags().Lookup(name), "generic flag %q should exist", name)
+	}
+}
+
 func TestFlagsArePrecentInDocumentation(t *testing.T) {
-
-	// Legacy notifcations are ignored, since they are (soft) deprecated
-	ignoredEnvs := map[string]string{
-		"WATCHTOWER_NOTIFICATION_SLACK_ICON_EMOJI": "legacy",
-		"WATCHTOWER_NOTIFICATION_SLACK_ICON_URL":   "legacy",
-	}
-
-	ignoredFlags := map[string]string{
-		"notification-gotify-url":       "legacy",
-		"notification-slack-icon-emoji": "legacy",
-		"notification-slack-icon-url":   "legacy",
-	}
-
 	cmd := new(cobra.Command)
 	SetDefaults()
 	RegisterDockerFlags(cmd)
@@ -350,10 +447,8 @@ func TestFlagsArePrecentInDocumentation(t *testing.T) {
 
 	flags.VisitAll(func(f *pflag.Flag) {
 		if !strings.Contains(allDocs, "--"+f.Name) {
-			if _, found := ignoredFlags[f.Name]; !found {
-				t.Logf("Docs does not mention flag long name %q", f.Name)
-				t.Fail()
-			}
+			t.Logf("Docs does not mention flag long name %q", f.Name)
+			t.Fail()
 		}
 		if !strings.Contains(allDocs, "-"+f.Shorthand) {
 			t.Logf("Docs does not mention flag shorthand %q (%q)", f.Shorthand, f.Name)
@@ -364,10 +459,8 @@ func TestFlagsArePrecentInDocumentation(t *testing.T) {
 	for _, key := range viper.AllKeys() {
 		envKey := strings.ToUpper(key)
 		if !strings.Contains(allDocs, envKey) {
-			if _, found := ignoredEnvs[envKey]; !found {
-				t.Logf("Docs does not mention environment variable %q", envKey)
-				t.Fail()
-			}
+			t.Logf("Docs does not mention environment variable %q", envKey)
+			t.Fail()
 		}
 	}
 }

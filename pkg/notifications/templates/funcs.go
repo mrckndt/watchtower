@@ -2,7 +2,6 @@ package templates
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"text/template"
 
@@ -17,11 +16,10 @@ var Funcs = template.FuncMap{
 	"Title":   cases.Title(language.AmericanEnglish).String,
 }
 
-func toJSON(v any) string {
-	var bytes []byte
-	var err error
-	if bytes, err = json.MarshalIndent(v, "", "  "); err != nil {
-		return fmt.Sprintf("failed to marshal JSON in notification template: %v", err)
+func toJSON(v any) (string, error) {
+	bytes, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return "", err
 	}
-	return string(bytes)
+	return string(bytes), nil
 }

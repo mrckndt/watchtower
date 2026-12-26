@@ -47,19 +47,21 @@ func ContainsWatchtowerLabel(labels map[string]string) bool {
 }
 
 func (c Container) getLabelValueOrEmpty(label string) string {
-	if val, ok := c.containerInfo.Config.Labels[label]; ok {
-		return val
-	}
-	return ""
+	val, _ := c.getLabelValue(label)
+	return val
 }
 
 func (c Container) getLabelValue(label string) (string, bool) {
+	if c.containerInfo == nil || c.containerInfo.Config == nil {
+		return "", false
+	}
 	val, ok := c.containerInfo.Config.Labels[label]
 	return val, ok
 }
 
 func (c Container) getBoolLabelValue(label string) (bool, error) {
-	if strVal, ok := c.containerInfo.Config.Labels[label]; ok {
+	strVal, ok := c.getLabelValue(label)
+	if ok {
 		value, err := strconv.ParseBool(strVal)
 		return value, err
 	}

@@ -1,8 +1,10 @@
 package digest_test
 
 import (
+	"context"
 	"fmt"
 	"github.com/mrckndt/watchtower/internal/actions/mocks"
+	"github.com/mrckndt/watchtower/pkg/registry"
 	"github.com/mrckndt/watchtower/pkg/registry/digest"
 	wtTypes "github.com/mrckndt/watchtower/pkg/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -13,6 +15,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	cliTypes "github.com/docker/cli/cli/config/types"
 )
 
 func TestDigest(t *testing.T) {
@@ -65,8 +69,12 @@ var _ = Describe("Digests", func() {
 	When("a digest comparison is done", func() {
 		It("should return true if digests match",
 			SkipIfCredentialsEmpty(GHCRCredentials, func() {
-				creds := fmt.Sprintf("%s:%s", GHCRCredentials.Username, GHCRCredentials.Password)
-				matches, err := digest.CompareDigest(mockContainer, creds)
+				creds, err := registry.EncodeAuth(cliTypes.AuthConfig{
+					Username: GHCRCredentials.Username,
+					Password: GHCRCredentials.Password,
+				})
+				Expect(err).NotTo(HaveOccurred())
+				matches, err := digest.CompareDigest(context.Background(), mockContainer, creds)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(matches).To(Equal(true))
 			}),
@@ -79,7 +87,7 @@ var _ = Describe("Digests", func() {
 
 		})
 		It("should return an error when container contains no image info", func() {
-			matches, err := digest.CompareDigest(mockContainerNoImage, `user:pass`)
+			matches, err := digest.CompareDigest(context.Background(), mockContainerNoImage, `user:pass`)
 			Expect(err).To(HaveOccurred())
 			Expect(matches).To(Equal(false))
 		})
@@ -117,7 +125,7 @@ var _ = Describe("Digests", func() {
 					}),
 				),
 			)
-			dig, err := digest.GetDigest(server.URL(), "token")
+			dig, err := digest.GetDigest(context.Background(), server.URL(), "token")
 			Expect(server.ReceivedRequests()).Should(HaveLen(1))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(dig).To(Equal(mockDigest))
@@ -135,7 +143,7 @@ var _ = Describe("Digests", func() {
 			server.Close()
 		})
 		It("should verify the registry certificate", func() {
-			dig, err := digest.GetDigest(server.URL, "token")
+			dig, err := digest.GetDigest(context.Background(), server.URL, "token")
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("certificate"))
 			Expect(dig).To(BeEmpty())

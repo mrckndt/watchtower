@@ -21,25 +21,33 @@ func FilterByNames(names []string, baseFilter t.Filter) t.Filter {
 	}
 
 	return func(c t.FilterableContainer) bool {
+		containerName := c.Name()
 		for _, name := range names {
-			if name == c.Name() || name == c.Name()[1:] {
+			if matchesContainerName(name, containerName) {
 				return baseFilter(c)
 			}
 
 			if re, err := regexp.Compile(name); err == nil {
-				indices := re.FindStringIndex(c.Name())
+				indices := re.FindStringIndex(containerName)
 				if indices == nil {
 					continue
 				}
 				start := indices[0]
 				end := indices[1]
-				if start <= 1 && end >= len(c.Name())-1 {
+				if start <= 1 && end >= len(containerName)-1 {
 					return baseFilter(c)
 				}
 			}
 		}
 		return false
 	}
+}
+
+func matchesContainerName(name, containerName string) bool {
+	if name == containerName {
+		return true
+	}
+	return len(containerName) > 0 && name == containerName[1:]
 }
 
 // FilterByDisableNames returns all containers that don't match any of the specified names
@@ -49,8 +57,9 @@ func FilterByDisableNames(disableNames []string, baseFilter t.Filter) t.Filter {
 	}
 
 	return func(c t.FilterableContainer) bool {
+		containerName := c.Name()
 		for _, name := range disableNames {
-			if name == c.Name() || name == c.Name()[1:] {
+			if matchesContainerName(name, containerName) {
 				return false
 			}
 		}
@@ -104,21 +113,27 @@ func FilterByScope(scope string, baseFilter t.Filter) t.Filter {
 
 // FilterByImage returns all containers that have a specific image
 func FilterByImage(images []string, baseFilter t.Filter) t.Filter {
-	if images == nil {
+	if len(images) == 0 {
 		return baseFilter
 	}
 
 	return func(c t.FilterableContainer) bool {
-		image := c.ImageName()
-		if lastColon := strings.LastIndexByte(image, ':'); lastColon > strings.LastIndexByte(image, '/') {
-			image = image[:lastColon]
-		}
-		if slices.Contains(images, image) {
+		if slices.Contains(images, imageRepoName(c.ImageName())) {
 			return baseFilter(c)
 		}
 
 		return false
 	}
+}
+
+func imageRepoName(image string) string {
+	if at := strings.IndexByte(image, '@'); at >= 0 {
+		image = image[:at]
+	}
+	if lastColon := strings.LastIndexByte(image, ':'); lastColon > strings.LastIndexByte(image, '/') {
+		image = image[:lastColon]
+	}
+	return image
 }
 
 // BuildFilter creates the needed filter of containers
@@ -160,7 +175,7 @@ func BuildFilter(names []string, disableNames []string, enableLabel bool, scope 
 		// If a scope has explicitly defined as "none", containers should only be considered
 		// if they do not have a scope defined, or if it's explicitly set to "none".
 		filter = FilterByScope(scope, filter)
-		sb.WriteString(`without a scope, "`)
+		sb.WriteString("without a scope, ")
 	} else if scope != "" {
 		// If a scope has been defined, containers should only be considered
 		// if the scope is specifically set.

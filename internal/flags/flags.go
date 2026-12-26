@@ -2,10 +2,11 @@ package flags
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 
@@ -86,7 +87,7 @@ func RegisterSystemFlags(rootCmd *cobra.Command) {
 		"disable-containers",
 		"x",
 		// Due to issue spf13/viper#380, can't use viper.GetStringSlice:
-		regexp.MustCompile("[, ]+").Split(envString("WATCHTOWER_DISABLE_CONTAINERS"), -1),
+		splitDisableContainers(envString("WATCHTOWER_DISABLE_CONTAINERS")),
 		"Comma-separated list of containers to explicitly exclude from watching.")
 
 	flags.StringP(
@@ -213,12 +214,6 @@ func RegisterSystemFlags(rootCmd *cobra.Command) {
 func RegisterNotificationFlags(rootCmd *cobra.Command) {
 	flags := rootCmd.PersistentFlags()
 
-	flags.StringSliceP(
-		"notifications",
-		"n",
-		envStringSlice("WATCHTOWER_NOTIFICATIONS"),
-		" Notification types to send (valid: email, slack, msteams, gotify, shoutrrr)")
-
 	flags.String(
 		"notifications-level",
 		envString("WATCHTOWER_NOTIFICATIONS_LEVEL"),
@@ -235,122 +230,6 @@ func RegisterNotificationFlags(rootCmd *cobra.Command) {
 		"",
 		envString("WATCHTOWER_NOTIFICATIONS_HOSTNAME"),
 		"Custom hostname for notification titles")
-
-	flags.StringP(
-		"notification-email-from",
-		"",
-		envString("WATCHTOWER_NOTIFICATION_EMAIL_FROM"),
-		"Address to send notification emails from")
-
-	flags.StringP(
-		"notification-email-to",
-		"",
-		envString("WATCHTOWER_NOTIFICATION_EMAIL_TO"),
-		"Address to send notification emails to")
-
-	flags.IntP(
-		"notification-email-delay",
-		"",
-		envInt("WATCHTOWER_NOTIFICATION_EMAIL_DELAY"),
-		"Delay before sending notifications, expressed in seconds")
-
-	flags.StringP(
-		"notification-email-server",
-		"",
-		envString("WATCHTOWER_NOTIFICATION_EMAIL_SERVER"),
-		"SMTP server to send notification emails through")
-
-	flags.IntP(
-		"notification-email-server-port",
-		"",
-		envInt("WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PORT"),
-		"SMTP server port to send notification emails through")
-
-	flags.BoolP(
-		"notification-email-server-tls-skip-verify",
-		"",
-		envBool("WATCHTOWER_NOTIFICATION_EMAIL_SERVER_TLS_SKIP_VERIFY"),
-		`Controls whether watchtower verifies the SMTP server's certificate chain and host name.
-Should only be used for testing.`)
-
-	flags.StringP(
-		"notification-email-server-user",
-		"",
-		envString("WATCHTOWER_NOTIFICATION_EMAIL_SERVER_USER"),
-		"SMTP server user for sending notifications")
-
-	flags.StringP(
-		"notification-email-server-password",
-		"",
-		envString("WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PASSWORD"),
-		"SMTP server password for sending notifications")
-
-	flags.StringP(
-		"notification-email-subjecttag",
-		"",
-		envString("WATCHTOWER_NOTIFICATION_EMAIL_SUBJECTTAG"),
-		"Subject prefix tag for notifications via mail")
-
-	flags.StringP(
-		"notification-slack-hook-url",
-		"",
-		envString("WATCHTOWER_NOTIFICATION_SLACK_HOOK_URL"),
-		"The Slack Hook URL to send notifications to")
-
-	flags.StringP(
-		"notification-slack-identifier",
-		"",
-		envString("WATCHTOWER_NOTIFICATION_SLACK_IDENTIFIER"),
-		"A string which will be used to identify the messages coming from this watchtower instance")
-
-	flags.StringP(
-		"notification-slack-channel",
-		"",
-		envString("WATCHTOWER_NOTIFICATION_SLACK_CHANNEL"),
-		"A string which overrides the webhook's default channel. Example: #my-custom-channel")
-
-	flags.StringP(
-		"notification-slack-icon-emoji",
-		"",
-		envString("WATCHTOWER_NOTIFICATION_SLACK_ICON_EMOJI"),
-		"An emoji code string to use in place of the default icon")
-
-	flags.StringP(
-		"notification-slack-icon-url",
-		"",
-		envString("WATCHTOWER_NOTIFICATION_SLACK_ICON_URL"),
-		"An icon image URL string to use in place of the default icon")
-
-	flags.StringP(
-		"notification-msteams-hook",
-		"",
-		envString("WATCHTOWER_NOTIFICATION_MSTEAMS_HOOK_URL"),
-		"The MSTeams WebHook URL to send notifications to")
-
-	flags.BoolP(
-		"notification-msteams-data",
-		"",
-		envBool("WATCHTOWER_NOTIFICATION_MSTEAMS_USE_LOG_DATA"),
-		"The MSTeams notifier will try to extract log entry fields as MSTeams message facts")
-
-	flags.StringP(
-		"notification-gotify-url",
-		"",
-		envString("WATCHTOWER_NOTIFICATION_GOTIFY_URL"),
-		"The Gotify URL to send notifications to")
-
-	flags.StringP(
-		"notification-gotify-token",
-		"",
-		envString("WATCHTOWER_NOTIFICATION_GOTIFY_TOKEN"),
-		"The Gotify Application required to query the Gotify API")
-
-	flags.BoolP(
-		"notification-gotify-tls-skip-verify",
-		"",
-		envBool("WATCHTOWER_NOTIFICATION_GOTIFY_TLS_SKIP_VERIFY"),
-		`Controls whether watchtower verifies the Gotify server's certificate chain and host name.
-Should only be used for testing.`)
 
 	flags.String(
 		"notification-template",
@@ -387,28 +266,43 @@ Should only be used for testing.`)
 		"Write notification logs to stdout instead of logging (to stderr)")
 }
 
+func splitDisableContainers(value string) []string {
+	if value == "" {
+		return []string{}
+	}
+	return strings.FieldsFunc(value, func(r rune) bool {
+		return r == ',' || r == ' '
+	})
+}
+
+func bindEnv(key string) {
+	if err := viper.BindEnv(key); err != nil {
+		log.WithError(err).WithField("key", key).Error("Failed to bind environment variable")
+	}
+}
+
 func envString(key string) string {
-	viper.MustBindEnv(key)
+	bindEnv(key)
 	return viper.GetString(key)
 }
 
 func envStringSlice(key string) []string {
-	viper.MustBindEnv(key)
+	bindEnv(key)
 	return viper.GetStringSlice(key)
 }
 
 func envInt(key string) int {
-	viper.MustBindEnv(key)
+	bindEnv(key)
 	return viper.GetInt(key)
 }
 
 func envBool(key string) bool {
-	viper.MustBindEnv(key)
+	bindEnv(key)
 	return viper.GetBool(key)
 }
 
 func envDuration(key string) time.Duration {
-	viper.MustBindEnv(key)
+	bindEnv(key)
 	return viper.GetDuration(key)
 }
 
@@ -418,11 +312,7 @@ func SetDefaults() {
 	viper.SetDefault("DOCKER_HOST", "unix:///var/run/docker.sock")
 	viper.SetDefault("WATCHTOWER_POLL_INTERVAL", defaultInterval)
 	viper.SetDefault("WATCHTOWER_TIMEOUT", time.Second*10)
-	viper.SetDefault("WATCHTOWER_NOTIFICATIONS", []string{})
 	viper.SetDefault("WATCHTOWER_NOTIFICATIONS_LEVEL", "info")
-	viper.SetDefault("WATCHTOWER_NOTIFICATION_EMAIL_SERVER_PORT", 25)
-	viper.SetDefault("WATCHTOWER_NOTIFICATION_EMAIL_SUBJECTTAG", "")
-	viper.SetDefault("WATCHTOWER_NOTIFICATION_SLACK_IDENTIFIER", "watchtower")
 	viper.SetDefault("WATCHTOWER_LOG_LEVEL", "info")
 	viper.SetDefault("WATCHTOWER_LOG_FORMAT", "auto")
 }
@@ -430,107 +320,109 @@ func SetDefaults() {
 // EnvConfig translates the command-line options into environment variables
 // that will initialize the api client
 func EnvConfig(cmd *cobra.Command) error {
-	var err error
-	var host string
-	var tls bool
-	var version string
-
 	flags := cmd.PersistentFlags()
 
-	if host, err = flags.GetString("host"); err != nil {
+	host, err := flags.GetString("host")
+	if err != nil {
 		return err
 	}
-	if tls, err = flags.GetBool("tlsverify"); err != nil {
+	tlsVerify, err := flags.GetBool("tlsverify")
+	if err != nil {
 		return err
 	}
-	if version, err = flags.GetString("api-version"); err != nil {
+	version, err := flags.GetString("api-version")
+	if err != nil {
 		return err
 	}
-	if err = setEnvOptStr("DOCKER_HOST", host); err != nil {
+	if err := setEnvOptStr("DOCKER_HOST", host, flags.Changed("host")); err != nil {
 		return err
 	}
-	if err = setEnvOptBool("DOCKER_TLS_VERIFY", tls); err != nil {
+	if err := setEnvBool("DOCKER_TLS_VERIFY", tlsVerify); err != nil {
 		return err
 	}
-	if err = setEnvOptStr("DOCKER_API_VERSION", version); err != nil {
+	if err := setEnvOptStr("DOCKER_API_VERSION", version, flags.Changed("api-version")); err != nil {
 		return err
 	}
 	return nil
 }
 
 // ReadFlags reads common flags used in the main program flow of watchtower
-func ReadFlags(cmd *cobra.Command) (bool, bool, bool, time.Duration) {
+func ReadFlags(cmd *cobra.Command) (bool, bool, bool, time.Duration, error) {
 	flags := cmd.PersistentFlags()
 
-	var err error
-	var cleanup bool
-	var noRestart bool
-	var monitorOnly bool
-	var timeout time.Duration
-
-	if cleanup, err = flags.GetBool("cleanup"); err != nil {
-		log.Fatal(err)
+	cleanup, err := flags.GetBool("cleanup")
+	if err != nil {
+		return false, false, false, 0, err
 	}
-	if noRestart, err = flags.GetBool("no-restart"); err != nil {
-		log.Fatal(err)
+	noRestart, err := flags.GetBool("no-restart")
+	if err != nil {
+		return false, false, false, 0, err
 	}
-	if monitorOnly, err = flags.GetBool("monitor-only"); err != nil {
-		log.Fatal(err)
+	monitorOnly, err := flags.GetBool("monitor-only")
+	if err != nil {
+		return false, false, false, 0, err
 	}
-	if timeout, err = flags.GetDuration("stop-timeout"); err != nil {
-		log.Fatal(err)
+	timeout, err := flags.GetDuration("stop-timeout")
+	if err != nil {
+		return false, false, false, 0, err
 	}
 
-	return cleanup, noRestart, monitorOnly, timeout
+	return cleanup, noRestart, monitorOnly, timeout, nil
 }
 
-func setEnvOptStr(env string, opt string) error {
-	if opt == "" || opt == os.Getenv(env) {
+func setEnvOptStr(env string, opt string, force bool) error {
+	if !force && (opt == "" || opt == os.Getenv(env)) {
 		return nil
+	}
+	if opt == "" {
+		return os.Unsetenv(env)
 	}
 	return os.Setenv(env, opt)
 }
 
-func setEnvOptBool(env string, opt bool) error {
+func setEnvBool(env string, opt bool) error {
 	if opt {
-		return setEnvOptStr(env, "1")
+		return setEnvOptStr(env, "1", true)
 	}
-	return nil
+	return setEnvOptStr(env, "", true)
 }
 
 // GetSecretsFromFiles checks if passwords/tokens/webhooks have been passed as a file instead of plaintext.
 // If so, the value of the flag will be replaced with the contents of the file.
-func GetSecretsFromFiles(rootCmd *cobra.Command) {
+func GetSecretsFromFiles(rootCmd *cobra.Command) error {
 	flags := rootCmd.PersistentFlags()
 
 	secrets := []string{
-		"notification-email-server-password",
-		"notification-slack-hook-url",
-		"notification-msteams-hook",
-		"notification-gotify-token",
 		"notification-url",
 		"http-api-token",
 	}
 	for _, secret := range secrets {
 		if err := getSecretFromFile(flags, secret); err != nil {
-			log.Fatalf("failed to get secret from flag %v: %s", secret, err)
+			return fmt.Errorf("failed to get secret from flag %v: %w", secret, err)
 		}
 	}
+	return nil
 }
 
 // getSecretFromFile will check if the flag contains a reference to a file; if it does, replaces the value of the flag with the contents of the file.
 func getSecretFromFile(flags *pflag.FlagSet, secret string) error {
 	flag := flags.Lookup(secret)
+	if flag == nil {
+		return fmt.Errorf("flag %q is not defined", secret)
+	}
+	if flag.Value == nil {
+		return fmt.Errorf("flag %q has no value", secret)
+	}
 	if sliceValue, ok := flag.Value.(pflag.SliceValue); ok {
 		oldValues := sliceValue.GetSlice()
 		values := make([]string, 0, len(oldValues))
 		for _, value := range oldValues {
 			if value != "" && isFile(value) {
-				file, err := os.Open(value)
+				content, err := readSecretFile(value)
 				if err != nil {
 					return err
 				}
-				scanner := bufio.NewScanner(file)
+				scanner := bufio.NewScanner(bytes.NewReader(content))
 				for scanner.Scan() {
 					line := scanner.Text()
 					if line == "" {
@@ -538,8 +430,8 @@ func getSecretFromFile(flags *pflag.FlagSet, secret string) error {
 					}
 					values = append(values, line)
 				}
-				if err := file.Close(); err != nil {
-					return err
+				if err := scanner.Err(); err != nil {
+					return fmt.Errorf("scan secret file %q: %w", value, err)
 				}
 			} else {
 				values = append(values, value)
@@ -550,7 +442,7 @@ func getSecretFromFile(flags *pflag.FlagSet, secret string) error {
 
 	value := flag.Value.String()
 	if value != "" && isFile(value) {
-		content, err := os.ReadFile(value)
+		content, err := readSecretFile(value)
 		if err != nil {
 			return err
 		}
@@ -558,6 +450,19 @@ func getSecretFromFile(flags *pflag.FlagSet, secret string) error {
 	}
 
 	return nil
+}
+
+func readSecretFile(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	content, readErr := io.ReadAll(file)
+	closeErr := file.Close()
+	if readErr != nil || closeErr != nil {
+		return nil, errors.Join(readErr, closeErr)
+	}
+	return content, nil
 }
 
 func isFile(s string) bool {
@@ -573,60 +478,93 @@ func isFile(s string) bool {
 }
 
 // ProcessFlagAliases updates the value of flags that are being set by helper flags
-func ProcessFlagAliases(flags *pflag.FlagSet) {
-
+func ProcessFlagAliases(flags *pflag.FlagSet) error {
 	porcelain, err := flags.GetString(`porcelain`)
 	if err != nil {
-		log.Fatalf(`Failed to get flag: %v`, err)
+		return fmt.Errorf("failed to get flag: %w", err)
 	}
 	if porcelain != "" {
 		if porcelain != "v1" {
-			log.Fatalf(`Unknown porcelain version %q. Supported values: "v1"`, porcelain)
+			return fmt.Errorf(`unknown porcelain version %q; supported values: "v1"`, porcelain)
 		}
-		if err = appendFlagValue(flags, `notification-url`, `logger://`); err != nil {
-			log.Errorf(`Failed to set flag: %v`, err)
+		if err := appendFlagValue(flags, `notification-url`, `logger://`); err != nil {
+			return err
 		}
-		setFlagIfDefault(flags, `notification-log-stdout`, `true`)
-		setFlagIfDefault(flags, `notification-report`, `true`)
+		if err := setFlagIfDefault(flags, `notification-log-stdout`, `true`); err != nil {
+			return err
+		}
+		if err := setFlagIfDefault(flags, `notification-report`, `true`); err != nil {
+			return err
+		}
 		tpl := fmt.Sprintf(`porcelain.%s.summary-no-log`, porcelain)
-		setFlagIfDefault(flags, `notification-template`, tpl)
+		if err := setFlagIfDefault(flags, `notification-template`, tpl); err != nil {
+			return err
+		}
 	}
 
 	scheduleChanged := flags.Changed(`schedule`)
 	intervalChanged := flags.Changed(`interval`)
 	// FIXME: snakeswap
 	// due to how viper is integrated by swapping the defaults for the flags, we need this hack:
-	if val, _ := flags.GetString(`schedule`); val != `` {
+	scheduleValue, err := flags.GetString(`schedule`)
+	if err != nil {
+		return fmt.Errorf("failed to get schedule flag: %w", err)
+	}
+	if scheduleValue != `` {
 		scheduleChanged = true
 	}
-	if val, _ := flags.GetInt(`interval`); val != defaultInterval {
+	intervalValue, err := flags.GetInt(`interval`)
+	if err != nil {
+		return fmt.Errorf("failed to get interval flag: %w", err)
+	}
+	if intervalValue != defaultInterval {
 		intervalChanged = true
 	}
 
 	if intervalChanged && scheduleChanged {
-		log.Fatal(`Only schedule or interval can be defined, not both.`)
+		return errors.New("only schedule or interval can be defined, not both")
 	}
 
 	// update schedule flag to match interval if it's set, or to the default if none of them are
 	if intervalChanged || !scheduleChanged {
-		interval, _ := flags.GetInt(`interval`)
-		_ = flags.Set(`schedule`, fmt.Sprintf(`@every %ds`, interval))
+		if err := flags.Set(`schedule`, fmt.Sprintf(`@every %ds`, intervalValue)); err != nil {
+			return fmt.Errorf("failed to set schedule flag: %w", err)
+		}
 	}
 
-	if flagIsEnabled(flags, `debug`) {
-		_ = flags.Set(`log-level`, `debug`)
+	debug, err := flagIsEnabled(flags, `debug`)
+	if err != nil {
+		return err
+	}
+	if debug {
+		if err := flags.Set(`log-level`, `debug`); err != nil {
+			return fmt.Errorf("failed to set log-level flag: %w", err)
+		}
 	}
 
-	if flagIsEnabled(flags, `trace`) {
-		_ = flags.Set(`log-level`, `trace`)
+	trace, err := flagIsEnabled(flags, `trace`)
+	if err != nil {
+		return err
+	}
+	if trace {
+		if err := flags.Set(`log-level`, `trace`); err != nil {
+			return fmt.Errorf("failed to set log-level flag: %w", err)
+		}
 	}
 
+	return nil
 }
 
 // SetupLogging reads only the flags that is needed to set up logging and applies them to the global logger
 func SetupLogging(f *pflag.FlagSet) error {
-	logFormat, _ := f.GetString(`log-format`)
-	noColor, _ := f.GetBool("no-color")
+	logFormat, err := f.GetString(`log-format`)
+	if err != nil {
+		return fmt.Errorf("failed to get log-format flag: %w", err)
+	}
+	noColor, err := f.GetBool("no-color")
+	if err != nil {
+		return fmt.Errorf("failed to get no-color flag: %w", err)
+	}
 
 	switch strings.ToLower(logFormat) {
 	case "auto":
@@ -653,7 +591,10 @@ func SetupLogging(f *pflag.FlagSet) error {
 		return fmt.Errorf("invalid log format: %s", logFormat)
 	}
 
-	rawLogLevel, _ := f.GetString(`log-level`)
+	rawLogLevel, err := f.GetString(`log-level`)
+	if err != nil {
+		return fmt.Errorf("failed to get log-level flag: %w", err)
+	}
 	logLevel, err := log.ParseLevel(rawLogLevel)
 	if err != nil {
 		return fmt.Errorf("invalid log level: %w", err)
@@ -663,12 +604,12 @@ func SetupLogging(f *pflag.FlagSet) error {
 	return nil
 }
 
-func flagIsEnabled(flags *pflag.FlagSet, name string) bool {
+func flagIsEnabled(flags *pflag.FlagSet, name string) (bool, error) {
 	value, err := flags.GetBool(name)
 	if err != nil {
-		log.Fatalf(`The flag %q is not defined`, name)
+		return false, fmt.Errorf("the flag %q is not defined: %w", name, err)
 	}
-	return value
+	return value, nil
 }
 
 func appendFlagValue(flags *pflag.FlagSet, name string, values ...string) error {
@@ -676,23 +617,29 @@ func appendFlagValue(flags *pflag.FlagSet, name string, values ...string) error 
 	if flag == nil {
 		return fmt.Errorf(`invalid flag name %q`, name)
 	}
+	if flag.Value == nil {
+		return fmt.Errorf(`the flag %q has no value`, name)
+	}
 
-	if flagValues, ok := flag.Value.(pflag.SliceValue); ok {
-		for _, value := range values {
-			_ = flagValues.Append(value)
-		}
-	} else {
+	flagValues, ok := flag.Value.(pflag.SliceValue)
+	if !ok {
 		return fmt.Errorf(`the value for flag %q is not a slice value`, name)
+	}
+	for _, value := range values {
+		if err := flagValues.Append(value); err != nil {
+			return fmt.Errorf("append value to flag %q: %w", name, err)
+		}
 	}
 
 	return nil
 }
 
-func setFlagIfDefault(flags *pflag.FlagSet, name string, value string) {
+func setFlagIfDefault(flags *pflag.FlagSet, name string, value string) error {
 	if flags.Changed(name) {
-		return
+		return nil
 	}
 	if err := flags.Set(name, value); err != nil {
-		log.Errorf(`Failed to set flag: %v`, err)
+		return fmt.Errorf("failed to set flag %q: %w", name, err)
 	}
+	return nil
 }

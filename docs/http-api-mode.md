@@ -30,7 +30,7 @@ services:
 
 By default, enabling this mode prevents periodic polls (i.e. what is specified using `--interval` or `--schedule`). To run periodic updates regardless, pass `--http-api-periodic-polls`.
 
-Notice that there is an environment variable named WATCHTOWER_HTTP_API_TOKEN. To prevent external services from accidentally triggering image updates, all of the requests have to contain a "Token" field, valued as the token defined in WATCHTOWER_HTTP_API_TOKEN, in their headers. In this case, there is a port bind to the host machine, allowing to request localhost:8080 to reach Watchtower. The following `curl` command would trigger an image update:
+Notice that there is an environment variable named WATCHTOWER_HTTP_API_TOKEN. To prevent external services from accidentally triggering image updates, all requests have to contain an `Authorization: Bearer <token>` header using the token defined in WATCHTOWER_HTTP_API_TOKEN. The API listens on `:8080`, with fixed server read-header (10s), read (30s), and idle (60s) timeouts and a 1 MiB request body limit (oversized bodies receive `413 Request Entity Too Large`). In this case, there is a port bind to the host machine, allowing to request localhost:8080 to reach Watchtower. The following `curl` command would trigger an image update:
 
 ```bash
 curl -H "Authorization: Bearer mytoken" localhost:8080/v1/update

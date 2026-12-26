@@ -1,6 +1,8 @@
 package helpers
 
 import (
+	"time"
+
 	"github.com/distribution/reference"
 )
 
@@ -9,6 +11,12 @@ const (
 	DefaultRegistryDomain       = "docker.io"
 	DefaultRegistryHost         = "index.docker.io"
 	LegacyDefaultRegistryDomain = "index.docker.io"
+)
+
+// Registry HTTP request bounds.
+const (
+	HTTPTimeout          = 30 * time.Second
+	MaxAuthResponseBytes = 1 << 20
 )
 
 // GetRegistryAddress parses an image name

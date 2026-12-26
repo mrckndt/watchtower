@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -13,6 +12,7 @@ import (
 	wt "github.com/mrckndt/watchtower/pkg/types"
 	"github.com/sirupsen/logrus"
 
+	dockerspec "github.com/moby/docker-image-spec/specs-go/v1"
 	dockercontainer "github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/image"
 	"github.com/moby/moby/api/types/network"
@@ -63,6 +63,9 @@ func (c Container) ContainerInfo() *dockercontainer.InspectResponse {
 
 // ID returns the Docker container ID.
 func (c Container) ID() wt.ContainerID {
+	if c.containerInfo == nil {
+		return ""
+	}
 	return wt.ContainerID(c.containerInfo.ID)
 }
 
@@ -82,6 +85,9 @@ func (c Container) IsRestarting() bool {
 
 // Name returns the Docker container name.
 func (c Container) Name() string {
+	if c.containerInfo == nil {
+		return ""
+	}
 	return c.containerInfo.Name
 }
 
@@ -107,14 +113,28 @@ func (c Container) ImageName() string {
 	// Compatibility w/ Zodiac deployments
 	imageName, ok := c.getLabelValue(zodiacLabel)
 	if !ok {
-		imageName = c.containerInfo.Config.Image
+		imageName = c.getImageFromConfig()
 	}
 
-	if !strings.Contains(imageName, ":") {
-		imageName = fmt.Sprintf("%s:latest", imageName)
-	}
+	return ensureDefaultImageTag(imageName)
+}
 
-	return imageName
+func (c Container) getImageFromConfig() string {
+	if c.containerInfo == nil || c.containerInfo.Config == nil {
+		return ""
+	}
+	return c.containerInfo.Config.Image
+}
+
+func ensureDefaultImageTag(imageName string) string {
+	if imageName == "" || strings.Contains(imageName, "@") {
+		return imageName
+	}
+	lastSlash := strings.LastIndexByte(imageName, '/')
+	if strings.LastIndexByte(imageName, ':') > lastSlash {
+		return imageName
+	}
+	return imageName + ":latest"
 }
 
 // Enabled returns the value of the container enabled label and if the label
@@ -218,6 +238,9 @@ func (c Container) ToRestart() bool {
 // identified by the presence of the "com.centurylinklabs.watchtower" label in
 // the container metadata.
 func (c Container) IsWatchtower() bool {
+	if c.containerInfo == nil || c.containerInfo.Config == nil {
+		return false
+	}
 	return ContainsWatchtowerLabel(c.containerInfo.Config.Labels)
 }
 
@@ -248,11 +271,20 @@ func (c Container) updateTimeout(label string) int {
 	return minutes
 }
 
-// StopSignal returns the custom stop signal (if any) that is encoded in the
-// container's metadata. If the container has not specified a custom stop
-// signal, the empty string "" is returned.
+// StopSignal returns the custom stop signal (if any) from the container label,
+// container config, or image config. If none is configured, the empty string
+// is returned.
 func (c Container) StopSignal() string {
-	return c.getLabelValueOrEmpty(signalLabel)
+	if signal := c.getLabelValueOrEmpty(signalLabel); signal != "" {
+		return signal
+	}
+	if c.containerInfo != nil && c.containerInfo.Config != nil && c.containerInfo.Config.StopSignal != "" {
+		return c.containerInfo.Config.StopSignal
+	}
+	if c.imageInfo != nil && c.imageInfo.Config != nil && c.imageInfo.Config.StopSignal != "" {
+		return c.imageInfo.Config.StopSignal
+	}
+	return ""
 }
 
 // GetCreateConfig returns the container's current Config converted into a format
@@ -272,6 +304,9 @@ func (c Container) StopSignal() string {
 // started from. This function returns a ContainerConfig which contains just
 // the options overridden at runtime.
 func (c Container) GetCreateConfig() *dockercontainer.Config {
+	if c.containerInfo == nil || c.containerInfo.Config == nil {
+		return nil
+	}
 	configCopy := *c.containerInfo.Config
 	config := &configCopy
 	if config.Healthcheck != nil {
@@ -280,7 +315,13 @@ func (c Container) GetCreateConfig() *dockercontainer.Config {
 	}
 	config.ExposedPorts = maps.Clone(config.ExposedPorts)
 	hostConfig := c.containerInfo.HostConfig
-	imageConfig := c.imageInfo.Config
+	if hostConfig == nil {
+		hostConfig = &dockercontainer.HostConfig{}
+	}
+	imageConfig := &dockerspec.DockerOCIImageConfig{}
+	if c.imageInfo != nil && c.imageInfo.Config != nil {
+		imageConfig = c.imageInfo.Config
+	}
 
 	if config.WorkingDir == imageConfig.WorkingDir {
 		config.WorkingDir = ""
@@ -348,7 +389,7 @@ func (c Container) GetCreateConfig() *dockercontainer.Config {
 			delete(config.ExposedPorts, k)
 		}
 	}
-	for p := range c.containerInfo.HostConfig.PortBindings {
+	for p := range hostConfig.PortBindings {
 		if config.ExposedPorts == nil {
 			config.ExposedPorts = make(network.PortSet)
 		}
@@ -362,16 +403,27 @@ func (c Container) GetCreateConfig() *dockercontainer.Config {
 // GetCreateHostConfig returns the container's current HostConfig with any links
 // re-written so that they can be re-submitted to the Docker create API.
 func (c Container) GetCreateHostConfig() *dockercontainer.HostConfig {
+	if c.containerInfo == nil || c.containerInfo.HostConfig == nil {
+		return nil
+	}
 	hostConfigCopy := *c.containerInfo.HostConfig
 	hostConfig := &hostConfigCopy
-	hostConfig.Links = slices.Clone(hostConfig.Links)
-
-	for i, link := range hostConfig.Links {
-		name := link[0:strings.Index(link, ":")]
-		alias := link[strings.LastIndex(link, "/"):]
-
-		hostConfig.Links[i] = fmt.Sprintf("%s:%s", name, alias)
+	var links []string
+	if len(hostConfig.Links) > 0 {
+		links = make([]string, 0, len(hostConfig.Links))
+		for _, link := range hostConfig.Links {
+			colon := strings.Index(link, ":")
+			slash := strings.LastIndex(link, "/")
+			if colon <= 0 || colon == len(link)-1 || slash <= colon || slash == len(link)-1 {
+				logrus.WithField("link", link).Warn("Skipping malformed container link")
+				continue
+			}
+			name := link[:colon]
+			alias := link[slash:]
+			links = append(links, fmt.Sprintf("%s:%s", name, alias))
+		}
 	}
+	hostConfig.Links = links
 
 	return hostConfig
 }

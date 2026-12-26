@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,23 +20,27 @@ import (
 const ChallengeHeader = "WWW-Authenticate"
 
 // GetToken fetches a token for the registry hosting the provided image
-func GetToken(container types.Container, registryAuth string) (string, error) {
+func GetToken(ctx context.Context, container types.Container, registryAuth string) (string, error) {
 	normalizedRef, err := ref.ParseNormalizedNamed(container.ImageName())
 	if err != nil {
 		return "", err
 	}
 
-	URL := GetChallengeURL(normalizedRef)
+	URL, err := GetChallengeURL(normalizedRef)
+	if err != nil {
+		return "", err
+	}
 	logrus.WithField("URL", URL.String()).Debug("Built challenge URL")
 
-	var req *http.Request
-	if req, err = GetChallengeRequest(URL); err != nil {
+	req, err := GetChallengeRequest(ctx, URL)
+	if err != nil {
 		return "", err
 	}
 
-	client := &http.Client{}
-	var res *http.Response
-	if res, err = client.Do(req); err != nil {
+	client := &http.Client{Timeout: helpers.HTTPTimeout}
+	defer client.CloseIdleConnections()
+	res, err := client.Do(req)
+	if err != nil {
 		return "", err
 	}
 	defer func() {
@@ -59,15 +64,15 @@ func GetToken(container types.Container, registryAuth string) (string, error) {
 		return fmt.Sprintf("Basic %s", registryAuth), nil
 	}
 	if strings.HasPrefix(lowerChallenge, "bearer") {
-		return GetBearerHeader(v, normalizedRef, registryAuth)
+		return GetBearerHeader(ctx, v, normalizedRef, registryAuth)
 	}
 
 	return "", errors.New("unsupported challenge type from registry")
 }
 
 // GetChallengeRequest creates a request for getting challenge instructions
-func GetChallengeRequest(URL url.URL) (*http.Request, error) {
-	req, err := http.NewRequest("GET", URL.String(), nil)
+func GetChallengeRequest(ctx context.Context, URL url.URL) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, URL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -77,16 +82,16 @@ func GetChallengeRequest(URL url.URL) (*http.Request, error) {
 }
 
 // GetBearerHeader tries to fetch a bearer token from the registry based on the challenge instructions
-func GetBearerHeader(challenge string, imageRef ref.Named, registryAuth string) (string, error) {
-	client := http.Client{}
+func GetBearerHeader(ctx context.Context, challenge string, imageRef ref.Named, registryAuth string) (string, error) {
+	client := &http.Client{Timeout: helpers.HTTPTimeout}
+	defer client.CloseIdleConnections()
 	authURL, err := GetAuthURL(challenge, imageRef)
-
 	if err != nil {
 		return "", err
 	}
 
-	var r *http.Request
-	if r, err = http.NewRequest("GET", authURL.String(), nil); err != nil {
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, authURL.String(), nil)
+	if err != nil {
 		return "", err
 	}
 
@@ -99,8 +104,8 @@ func GetBearerHeader(challenge string, imageRef ref.Named, registryAuth string) 
 		logrus.Debug("No credentials found.")
 	}
 
-	var authResponse *http.Response
-	if authResponse, err = client.Do(r); err != nil {
+	authResponse, err := client.Do(r)
+	if err != nil {
 		return "", err
 	}
 	defer func() {
@@ -109,14 +114,24 @@ func GetBearerHeader(challenge string, imageRef ref.Named, registryAuth string) 
 		}
 	}()
 
-	body, err := io.ReadAll(authResponse.Body)
+	if authResponse.StatusCode < http.StatusOK || authResponse.StatusCode >= http.StatusMultipleChoices {
+		return "", fmt.Errorf("registry token request failed with %q", authResponse.Status)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(authResponse.Body, helpers.MaxAuthResponseBytes+1))
 	if err != nil {
 		return "", err
+	}
+	if len(body) > helpers.MaxAuthResponseBytes {
+		return "", fmt.Errorf("registry token response exceeded %d bytes", helpers.MaxAuthResponseBytes)
 	}
 	tokenResponse := &types.TokenResponse{}
 
 	if err = json.Unmarshal(body, tokenResponse); err != nil {
 		return "", err
+	}
+	if strings.TrimSpace(tokenResponse.Token) == "" {
+		return "", errors.New("registry token response did not include a token")
 	}
 
 	return fmt.Sprintf("Bearer %s", tokenResponse.Token), nil
@@ -165,13 +180,15 @@ func GetAuthURL(challenge string, imageRef ref.Named) (*url.URL, error) {
 
 // GetChallengeURL returns the URL to check auth requirements
 // for access to a given image
-func GetChallengeURL(imageRef ref.Named) url.URL {
-	host, _ := helpers.GetRegistryAddress(imageRef.Name())
+func GetChallengeURL(imageRef ref.Named) (url.URL, error) {
+	host, err := helpers.GetRegistryAddress(imageRef.Name())
+	if err != nil {
+		return url.URL{}, err
+	}
 
-	URL := url.URL{
+	return url.URL{
 		Scheme: "https",
 		Host:   host,
 		Path:   "/v2/",
-	}
-	return URL
+	}, nil
 }

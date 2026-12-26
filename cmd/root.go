@@ -1,7 +1,10 @@
 package cmd
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"os"
@@ -24,12 +27,48 @@ import (
 	t "github.com/mrckndt/watchtower/pkg/types"
 	"github.com/robfig/cron/v3"
 	log "github.com/sirupsen/logrus"
-
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
-var (
-	client            container.Client
+const (
+	dockerReadinessTimeout        = 10 * time.Second
+	dockerReadinessInitialBackoff = 100 * time.Millisecond
+	dockerReadinessMaxBackoff     = time.Second
+	apiReadinessTimeout           = 10 * time.Second
+	apiShutdownTimeout            = 30 * time.Second
+)
+
+type apiServer interface {
+	RegisterFunc(path string, fn http.HandlerFunc)
+	RegisterHandler(path string, handler http.Handler)
+	Start(block bool) error
+	Done() <-chan struct{}
+	Err() error
+	Shutdown(ctx context.Context) error
+}
+
+type commandDeps struct {
+	newClient   func(container.ClientOptions) (container.Client, error)
+	newNotifier func(*cobra.Command) (t.Notifier, error)
+	newAPI      func(token string) apiServer
+	probeAPI    func(ctx context.Context, url string) error
+}
+
+func defaultDeps() commandDeps {
+	return commandDeps{
+		newClient:   container.NewClient,
+		newNotifier: notifications.NewNotifier,
+		newAPI: func(token string) apiServer {
+			return api.New(token)
+		},
+		probeAPI: probeHTTPAPI,
+	}
+}
+
+type application struct {
+	deps commandDeps
+
 	scheduleSpec      string
 	cleanup           bool
 	noRestart         bool
@@ -43,23 +82,43 @@ var (
 	rollingRestart    bool
 	scope             string
 	labelPrecedence   bool
-)
+	client            container.Client
+
+	runOnce          bool
+	enableUpdateAPI  bool
+	enableMetricsAPI bool
+	unblockHTTPAPI   bool
+	apiToken         string
+	healthCheck      bool
+	noStartupMessage bool
+}
 
 var rootCmd = NewRootCommand()
 
 // NewRootCommand creates the root command for watchtower
 func NewRootCommand() *cobra.Command {
-	return &cobra.Command{
+	return newRootCommand(defaultDeps())
+}
+
+func newRootCommand(deps commandDeps) *cobra.Command {
+	app := &application{deps: deps}
+	cmd := &cobra.Command{
 		Use:   "watchtower",
 		Short: "Automatically updates running Docker containers",
 		Long: `
 	Watchtower automatically updates running Docker containers whenever a new image is released.
 	More information available at https://github.com/mrckndt/watchtower/.
 	`,
-		Run:    Run,
-		PreRun: PreRun,
-		Args:   cobra.ArbitraryArgs,
+		RunE:          app.run,
+		PreRunE:       app.preRun,
+		Args:          cobra.ArbitraryArgs,
+		SilenceUsage:  true,
+		SilenceErrors: true,
 	}
+	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		return addLegacyNotificationGuidance(err)
+	})
+	return cmd
 }
 
 func init() {
@@ -69,155 +128,463 @@ func init() {
 	flags.RegisterNotificationFlags(rootCmd)
 }
 
-// Execute the root func and exit in case of errors
-func Execute() {
-	rootCmd.AddCommand(notifyUpgradeCommand)
-	if err := rootCmd.Execute(); err != nil {
-		log.Fatal(err)
-	}
+// Execute the root func and return any command error.
+func Execute() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return rootCmd.ExecuteContext(ctx)
 }
 
-// PreRun is a lifecycle hook that runs before the command is executed.
-func PreRun(cmd *cobra.Command, _ []string) {
+func addLegacyNotificationGuidance(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "unknown shorthand flag: 'n'") {
+		return fmt.Errorf("%w: %s", err, flags.LegacyNotificationGuidance())
+	}
+	for field := range strings.FieldsSeq(msg) {
+		if flags.IsLegacyNotificationFlag(field) {
+			return fmt.Errorf("%w: %s", err, flags.LegacyNotificationGuidance())
+		}
+	}
+	return err
+}
+
+func flagString(f *pflag.FlagSet, name string) (string, error) {
+	value, err := f.GetString(name)
+	if err != nil {
+		return "", fmt.Errorf("get flag %q: %w", name, err)
+	}
+	return value, nil
+}
+
+func flagBool(f *pflag.FlagSet, name string) (bool, error) {
+	value, err := f.GetBool(name)
+	if err != nil {
+		return false, fmt.Errorf("get flag %q: %w", name, err)
+	}
+	return value, nil
+}
+
+func flagStringSlice(f *pflag.FlagSet, name string) ([]string, error) {
+	value, err := f.GetStringSlice(name)
+	if err != nil {
+		return nil, fmt.Errorf("get flag %q: %w", name, err)
+	}
+	return value, nil
+}
+
+// preRun is a lifecycle hook that runs before the command is executed.
+func (app *application) preRun(cmd *cobra.Command, _ []string) error {
 	f := cmd.PersistentFlags()
-	flags.ProcessFlagAliases(f)
+	if err := flags.ProcessFlagAliases(f); err != nil {
+		return err
+	}
 	if err := flags.SetupLogging(f); err != nil {
-		log.Fatalf("Failed to initialize logging: %s", err.Error())
+		return fmt.Errorf("failed to initialize logging: %w", err)
 	}
 
-	scheduleSpec, _ = f.GetString("schedule")
+	scheduleSpec, err := flagString(f, "schedule")
+	if err != nil {
+		return err
+	}
+	app.scheduleSpec = scheduleSpec
 
-	flags.GetSecretsFromFiles(cmd)
-	cleanup, noRestart, monitorOnly, timeout = flags.ReadFlags(cmd)
+	if err := flags.RejectLegacyNotificationEnv(); err != nil {
+		return err
+	}
+	if err := flags.GetSecretsFromFiles(cmd); err != nil {
+		return err
+	}
 
+	cleanup, noRestart, monitorOnly, timeout, err := flags.ReadFlags(cmd)
+	if err != nil {
+		return err
+	}
 	if timeout < 0 {
-		log.Fatal("Please specify a positive value for timeout value.")
+		return errors.New("please specify a positive value for timeout value")
 	}
+	app.cleanup = cleanup
+	app.noRestart = noRestart
+	app.monitorOnly = monitorOnly
+	app.timeout = timeout
 
-	enableLabel, _ = f.GetBool("label-enable")
-	disableContainers, _ = f.GetStringSlice("disable-containers")
-	lifecycleHooks, _ = f.GetBool("enable-lifecycle-hooks")
-	rollingRestart, _ = f.GetBool("rolling-restart")
-	scope, _ = f.GetString("scope")
-	labelPrecedence, _ = f.GetBool("label-take-precedence")
+	enableLabel, err := flagBool(f, "label-enable")
+	if err != nil {
+		return err
+	}
+	disableContainers, err := flagStringSlice(f, "disable-containers")
+	if err != nil {
+		return err
+	}
+	lifecycleHooks, err := flagBool(f, "enable-lifecycle-hooks")
+	if err != nil {
+		return err
+	}
+	rollingRestart, err := flagBool(f, "rolling-restart")
+	if err != nil {
+		return err
+	}
+	scope, err := flagString(f, "scope")
+	if err != nil {
+		return err
+	}
+	labelPrecedence, err := flagBool(f, "label-take-precedence")
+	if err != nil {
+		return err
+	}
+	app.enableLabel = enableLabel
+	app.disableContainers = disableContainers
+	app.lifecycleHooks = lifecycleHooks
+	app.rollingRestart = rollingRestart
+	app.scope = scope
+	app.labelPrecedence = labelPrecedence
 
 	if scope != "" {
 		log.Debugf(`Using scope %q`, scope)
 	}
 
-	// configure environment vars for client
-	err := flags.EnvConfig(cmd)
+	noPull, err := flagBool(f, "no-pull")
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
+	includeStopped, err := flagBool(f, "include-stopped")
+	if err != nil {
+		return err
+	}
+	includeRestarting, err := flagBool(f, "include-restarting")
+	if err != nil {
+		return err
+	}
+	reviveStopped, err := flagBool(f, "revive-stopped")
+	if err != nil {
+		return err
+	}
+	removeVolumes, err := flagBool(f, "remove-volumes")
+	if err != nil {
+		return err
+	}
+	warnOnHeadPullFailed, err := flagString(f, "warn-on-head-failure")
+	if err != nil {
+		return err
+	}
+	app.noPull = noPull
 
-	noPull, _ = f.GetBool("no-pull")
-	includeStopped, _ := f.GetBool("include-stopped")
-	includeRestarting, _ := f.GetBool("include-restarting")
-	reviveStopped, _ := f.GetBool("revive-stopped")
-	removeVolumes, _ := f.GetBool("remove-volumes")
-	warnOnHeadPullFailed, _ := f.GetString("warn-on-head-failure")
+	runOnce, err := flagBool(f, "run-once")
+	if err != nil {
+		return err
+	}
+	enableUpdateAPI, err := flagBool(f, "http-api-update")
+	if err != nil {
+		return err
+	}
+	enableMetricsAPI, err := flagBool(f, "http-api-metrics")
+	if err != nil {
+		return err
+	}
+	unblockHTTPAPI, err := flagBool(f, "http-api-periodic-polls")
+	if err != nil {
+		return err
+	}
+	apiToken, err := flagString(f, "http-api-token")
+	if err != nil {
+		return err
+	}
+	healthCheck, err := flagBool(f, "health-check")
+	if err != nil {
+		return err
+	}
+	noStartupMessage, err := flagBool(f, "no-startup-message")
+	if err != nil {
+		return err
+	}
+	app.runOnce = runOnce
+	app.enableUpdateAPI = enableUpdateAPI
+	app.enableMetricsAPI = enableMetricsAPI
+	app.unblockHTTPAPI = unblockHTTPAPI
+	app.apiToken = apiToken
+	app.healthCheck = healthCheck
+	app.noStartupMessage = noStartupMessage
 
 	if monitorOnly && noPull {
 		log.Warn("Using `WATCHTOWER_NO_PULL` and `WATCHTOWER_MONITOR_ONLY` simultaneously might lead to no action being taken at all. If this is intentional, you may safely ignore this message.")
 	}
 
-	client = container.NewClient(container.ClientOptions{
+	if err := flags.EnvConfig(cmd); err != nil {
+		return err
+	}
+
+	newClient, err := app.deps.newClient(container.ClientOptions{
 		IncludeStopped:    includeStopped,
 		ReviveStopped:     reviveStopped,
 		RemoveVolumes:     removeVolumes,
 		IncludeRestarting: includeRestarting,
 		WarnOnHeadFailed:  container.WarningStrategy(warnOnHeadPullFailed),
 	})
+	if err != nil {
+		return fmt.Errorf("error instantiating Docker client: %w", err)
+	}
 
-	notifier = notifications.NewNotifier(cmd)
-	notifier.AddLogHook()
+	notifier, err := app.deps.newNotifier(cmd)
+	if err != nil {
+		if closeErr := newClient.Close(); closeErr != nil {
+			log.WithError(closeErr).Debug("Failed to close Docker client after notifier initialization failure")
+		}
+		return fmt.Errorf("failed to initialize notifier: %w", err)
+	}
+	app.client = newClient
+	app.notifier = notifier
+	app.notifier.AddLogHook()
+	return nil
 }
 
-// Run is the main execution flow of the command
-func Run(c *cobra.Command, names []string) {
-	filter, filterDesc := filters.BuildFilter(names, disableContainers, enableLabel, scope)
-	runOnce, _ := c.PersistentFlags().GetBool("run-once")
-	enableUpdateAPI, _ := c.PersistentFlags().GetBool("http-api-update")
-	enableMetricsAPI, _ := c.PersistentFlags().GetBool("http-api-metrics")
-	unblockHTTPAPI, _ := c.PersistentFlags().GetBool("http-api-periodic-polls")
-	apiToken, _ := c.PersistentFlags().GetString("http-api-token")
-	healthCheck, _ := c.PersistentFlags().GetBool("health-check")
-
-	if healthCheck {
-		// health check should not have pid 1
-		if os.Getpid() == 1 {
-			time.Sleep(1 * time.Second)
-			log.Fatal("The health check flag should never be passed to the main watchtower container process")
+// run is the main execution flow of the command.
+func (app *application) run(cmd *cobra.Command, names []string) (runErr error) {
+	defer func() {
+		metrics.CloseDefault()
+		if app.notifier != nil {
+			app.notifier.Close()
 		}
-		os.Exit(0)
+		if app.client != nil {
+			if err := app.client.Close(); err != nil {
+				log.WithError(err).Debug("Failed to close Docker client")
+			}
+		}
+	}()
+
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
 	}
 
-	if rollingRestart && monitorOnly {
-		log.Fatal("Rolling restarts is not compatible with the global monitor only flag")
+	if app.healthCheck {
+		return app.runHealthCheck(ctx)
 	}
 
-	awaitDockerClient()
-
-	if err := actions.CheckForSanity(client, filter, rollingRestart); err != nil {
-		logNotifyExit(err)
+	if app.rollingRestart && app.monitorOnly {
+		return errors.New("rolling restarts is not compatible with the global monitor only flag")
 	}
 
-	if runOnce {
-		writeStartupMessage(c, time.Time{}, filterDesc)
-		runUpdatesWithNotifications(filter)
-		notifier.Close()
-		os.Exit(0)
+	if err := awaitDockerClient(ctx, app.client); err != nil {
+		return err
 	}
 
-	if err := actions.CheckForMultipleWatchtowerInstances(client, cleanup, scope); err != nil {
-		logNotifyExit(err)
+	filter, filterDesc := filters.BuildFilter(names, app.disableContainers, app.enableLabel, app.scope)
+	if err := actions.CheckForSanity(app.client, filter, app.rollingRestart); err != nil {
+		return err
+	}
+
+	if app.runOnce {
+		if err := app.writeStartupMessage(time.Time{}, filterDesc); err != nil {
+			return err
+		}
+		_, err := app.runUpdatesWithNotifications(filter)
+		return err
+	}
+
+	if err := actions.CheckForMultipleWatchtowerInstances(app.client, app.cleanup, app.scope); err != nil {
+		return err
 	}
 
 	// The lock is shared between the scheduler and the HTTP API. It only allows one update to run at a time.
 	updateLock := make(chan bool, 1)
 	updateLock <- true
 
-	httpAPI := api.New(apiToken)
+	httpAPI := app.deps.newAPI(app.apiToken)
 
-	if enableUpdateAPI {
+	if app.enableUpdateAPI {
 		updateHandler := update.New(func(images []string) {
-			metric := runUpdatesWithNotifications(filters.FilterByImage(images, filter))
-			metrics.RegisterScan(metric)
+			metric, err := app.runUpdatesWithNotifications(filters.FilterByImage(images, filter))
+			if err != nil {
+				log.WithError(err).Error("Update triggered by HTTP API failed")
+			}
+			if err := metrics.RegisterScan(metric); err != nil {
+				log.WithError(err).Error("Failed to register scan metric")
+			}
 		}, updateLock)
 		httpAPI.RegisterFunc(updateHandler.Path, updateHandler.Handle)
-		// If polling isn't enabled the scheduler is never started, and
-		// we need to trigger the startup messages manually.
-		if !unblockHTTPAPI {
-			writeStartupMessage(c, time.Time{}, filterDesc)
-		}
 	}
 
-	if enableMetricsAPI {
-		metricsHandler := apiMetrics.New()
+	if app.enableMetricsAPI {
+		metricsHandler, err := apiMetrics.New()
+		if err != nil {
+			return fmt.Errorf("failed to initialize metrics API: %w", err)
+		}
 		httpAPI.RegisterHandler(metricsHandler.Path, metricsHandler.Handle)
 	}
 
-	if err := httpAPI.Start(enableUpdateAPI && !unblockHTTPAPI); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Error("failed to start API", err)
+	periodic := !app.enableUpdateAPI || app.unblockHTTPAPI
+	var scheduler *cron.Cron
+	var nextRun time.Time
+	if periodic {
+		scheduler = newCronScheduler()
+		_, err := scheduler.AddFunc(app.scheduleSpec, func() {
+			app.runScheduledUpdate(filter, updateLock, scheduler)
+		})
+		if err != nil {
+			return fmt.Errorf("failed to schedule updates: %w", err)
+		}
+		entries := scheduler.Entries()
+		if len(entries) > 0 {
+			nextRun = entries[0].Schedule.Next(time.Now())
+		}
 	}
 
-	if err := runUpgradesOnSchedule(c, filter, filterDesc, updateLock); err != nil {
-		log.Error(err)
+	// Send the startup message before the API and scheduler can start work.
+	if err := app.writeStartupMessage(nextRun, filterDesc); err != nil {
+		return err
 	}
 
-	os.Exit(1)
+	if err := httpAPI.Start(false); err != nil {
+		return fmt.Errorf("failed to start API: %w", err)
+	}
+	if scheduler != nil {
+		scheduler.Start()
+	}
+
+	var apiDone <-chan struct{}
+	if app.enableUpdateAPI || app.enableMetricsAPI {
+		apiDone = httpAPI.Done()
+	}
+
+	var waitErr error
+	select {
+	case <-ctx.Done():
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			waitErr = ctx.Err()
+		} else {
+			log.Info("Shutdown signal received")
+		}
+	case <-apiDone:
+		waitErr = httpAPI.Err()
+		if waitErr != nil {
+			waitErr = fmt.Errorf("HTTP API stopped: %w", waitErr)
+		}
+	}
+
+	if scheduler != nil {
+		stopCtx := scheduler.Stop()
+		<-stopCtx.Done()
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), apiShutdownTimeout)
+	if err := httpAPI.Shutdown(shutdownCtx); err != nil {
+		if waitErr == nil {
+			waitErr = fmt.Errorf("failed to shut down API: %w", err)
+		}
+	}
+	cancel()
+
+	// Wait for any active update to finish.
+	<-updateLock
+
+	if app.notifier != nil {
+		app.notifier.Close()
+	}
+	return waitErr
 }
 
-func logNotifyExit(err error) {
-	log.Error(err)
-	notifier.Close()
-	os.Exit(1)
+func (app *application) runScheduledUpdate(filter t.Filter, lock chan bool, scheduler *cron.Cron) {
+	select {
+	case v := <-lock:
+		defer func() { lock <- v }()
+		metric, err := app.runUpdatesWithNotifications(filter)
+		if err != nil {
+			log.WithError(err).Error("Scheduled update failed")
+		}
+		if err := metrics.RegisterScan(metric); err != nil {
+			log.WithError(err).Error("Failed to register scan metric")
+		}
+	default:
+		if err := metrics.RegisterScan(nil); err != nil {
+			log.WithError(err).Error("Failed to register skipped scan metric")
+		}
+		log.Debug("Skipped another update already running.")
+	}
+
+	entries := scheduler.Entries()
+	if len(entries) > 0 && !entries[0].Next.IsZero() {
+		log.Debug("Scheduled next run: " + entries[0].Next.String())
+	}
 }
 
-func awaitDockerClient() {
-	log.Debug("Sleeping for a second to ensure the docker api client has been properly initialized.")
-	time.Sleep(1 * time.Second)
+func awaitDockerClient(ctx context.Context, client container.Client) error {
+	readyCtx, cancel := context.WithTimeout(ctx, dockerReadinessTimeout)
+	defer cancel()
+	return waitForDockerReady(readyCtx, client)
+}
+
+func waitForDockerReady(ctx context.Context, client container.Client) error {
+	backoff := dockerReadinessInitialBackoff
+	var lastErr error
+	for {
+		if err := client.Ping(ctx); err == nil {
+			return nil
+		} else {
+			lastErr = err
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return fmt.Errorf("docker daemon not ready: %w", errors.Join(lastErr, ctx.Err()))
+		case <-timer.C:
+		}
+		backoff *= 2
+		if backoff > dockerReadinessMaxBackoff {
+			backoff = dockerReadinessMaxBackoff
+		}
+	}
+}
+
+func (app *application) runHealthCheck(ctx context.Context) error {
+	if os.Getpid() == 1 {
+		return errors.New("the health check flag should never be passed to the main watchtower container process")
+	}
+	if err := awaitDockerClient(ctx, app.client); err != nil {
+		return err
+	}
+	if !app.enableUpdateAPI && !app.enableMetricsAPI {
+		return nil
+	}
+	if app.apiToken == "" {
+		return errors.New("api token is empty or has not been set. exiting")
+	}
+	path := "/v1/update"
+	if app.enableMetricsAPI {
+		path = "/v1/metrics"
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, apiReadinessTimeout)
+	defer cancel()
+	if err := app.deps.probeAPI(probeCtx, "http://127.0.0.1:8080"+path); err != nil {
+		return fmt.Errorf("HTTP API readiness probe failed: %w", err)
+	}
+	return nil
+}
+
+func probeHTTPAPI(ctx context.Context, url string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: apiReadinessTimeout}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			log.WithError(closeErr).Debug("Failed to close API readiness response body")
+		}
+	}()
+	if _, err := io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20)); err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusUnauthorized {
+		return fmt.Errorf("unexpected status %s", resp.Status)
+	}
+	return nil
 }
 
 func formatDuration(d time.Duration) string {
@@ -259,22 +626,19 @@ func formatDuration(d time.Duration) string {
 	return sb.String()
 }
 
-func writeStartupMessage(c *cobra.Command, sched time.Time, filtering string) {
-	noStartupMessage, _ := c.PersistentFlags().GetBool("no-startup-message")
-	enableUpdateAPI, _ := c.PersistentFlags().GetBool("http-api-update")
-
+func (app *application) writeStartupMessage(sched time.Time, filtering string) error {
 	var startupLog *log.Entry
-	if noStartupMessage {
+	if app.noStartupMessage {
 		startupLog = notifications.LocalLog
 	} else {
 		startupLog = log.NewEntry(log.StandardLogger())
 		// Batch up startup messages to send them as a single notification
-		notifier.StartNotification()
+		app.notifier.StartNotification()
 	}
 
 	startupLog.Info("Watchtower ", meta.Version)
 
-	notifierNames := notifier.GetNames()
+	notifierNames := app.notifier.GetNames()
 	if len(notifierNames) > 0 {
 		startupLog.Info("Using notifications: " + strings.Join(notifierNames, ", "))
 	} else {
@@ -287,71 +651,27 @@ func writeStartupMessage(c *cobra.Command, sched time.Time, filtering string) {
 		until := formatDuration(time.Until(sched))
 		startupLog.Info("Scheduling first run: " + sched.Format("2006-01-02 15:04:05 -0700 MST"))
 		startupLog.Info("Note that the first check will be performed in " + until)
-	} else if runOnce, _ := c.PersistentFlags().GetBool("run-once"); runOnce {
+	} else if app.runOnce {
 		startupLog.Info("Running a one time update.")
 	} else {
 		startupLog.Info("Periodic runs are not enabled.")
 	}
 
-	if enableUpdateAPI {
-		// TODO: make listen port configurable
+	if app.enableUpdateAPI {
 		startupLog.Info("The HTTP API is enabled at :8080.")
 	}
 
-	if !noStartupMessage {
+	if !app.noStartupMessage {
 		// Send the queued up startup messages, not including the trace warning below (to make sure it's noticed)
-		notifier.SendNotification(nil)
+		if err := app.notifier.SendNotification(nil); err != nil {
+			return fmt.Errorf("failed to send startup notification: %w", err)
+		}
 	}
 
 	if log.IsLevelEnabled(log.TraceLevel) {
 		startupLog.Warn("Trace level enabled: log will include sensitive information as credentials and tokens")
 	}
-}
 
-func runUpgradesOnSchedule(c *cobra.Command, filter t.Filter, filtering string, lock chan bool) error {
-	if lock == nil {
-		lock = make(chan bool, 1)
-		lock <- true
-	}
-
-	scheduler := newCronScheduler()
-	_, err := scheduler.AddFunc(
-		scheduleSpec,
-		func() {
-			select {
-			case v := <-lock:
-				defer func() { lock <- v }()
-				metric := runUpdatesWithNotifications(filter)
-				metrics.RegisterScan(metric)
-			default:
-				// Update was skipped
-				metrics.RegisterScan(nil)
-				log.Debug("Skipped another update already running.")
-			}
-
-			nextRuns := scheduler.Entries()
-			if len(nextRuns) > 0 {
-				log.Debug("Scheduled next run: " + nextRuns[0].Next.String())
-			}
-		})
-
-	if err != nil {
-		return err
-	}
-
-	writeStartupMessage(c, scheduler.Entries()[0].Schedule.Next(time.Now()), filtering)
-
-	scheduler.Start()
-
-	// Graceful shut-down on SIGINT/SIGTERM
-	interrupt := make(chan os.Signal, 1)
-	signal.Notify(interrupt, os.Interrupt)
-	signal.Notify(interrupt, syscall.SIGTERM)
-
-	<-interrupt
-	scheduler.Stop()
-	log.Info("Waiting for running update to be finished...")
-	<-lock
 	return nil
 }
 
@@ -359,29 +679,34 @@ func newCronScheduler() *cron.Cron {
 	return cron.New(cron.WithSeconds())
 }
 
-func runUpdatesWithNotifications(filter t.Filter) *metrics.Metric {
-	notifier.StartNotification()
+func (app *application) runUpdatesWithNotifications(filter t.Filter) (*metrics.Metric, error) {
+	app.notifier.StartNotification()
 	updateParams := t.UpdateParams{
 		Filter:          filter,
-		Cleanup:         cleanup,
-		NoRestart:       noRestart,
-		Timeout:         timeout,
-		MonitorOnly:     monitorOnly,
-		LifecycleHooks:  lifecycleHooks,
-		RollingRestart:  rollingRestart,
-		LabelPrecedence: labelPrecedence,
-		NoPull:          noPull,
+		Cleanup:         app.cleanup,
+		NoRestart:       app.noRestart,
+		Timeout:         app.timeout,
+		MonitorOnly:     app.monitorOnly,
+		LifecycleHooks:  app.lifecycleHooks,
+		RollingRestart:  app.rollingRestart,
+		LabelPrecedence: app.labelPrecedence,
+		NoPull:          app.noPull,
 	}
-	result, err := actions.Update(client, updateParams)
+	result, err := actions.Update(app.client, updateParams)
 	if err != nil {
-		log.Error(err)
+		log.WithError(err).Error("Update failed")
 	}
-	notifier.SendNotification(result)
+	if sendErr := app.notifier.SendNotification(result); sendErr != nil {
+		log.WithError(sendErr).Error("Failed to send notification")
+	}
 	metricResults := metrics.NewMetric(result)
 	notifications.LocalLog.WithFields(log.Fields{
 		"Scanned": metricResults.Scanned,
 		"Updated": metricResults.Updated,
 		"Failed":  metricResults.Failed,
 	}).Info("Session done")
-	return metricResults
+	if err != nil {
+		return metricResults, err
+	}
+	return metricResults, nil
 }

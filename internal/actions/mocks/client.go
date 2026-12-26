@@ -1,6 +1,7 @@
 package mocks
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -92,6 +93,16 @@ func (client MockClient) IsContainerStale(cont t.Container, params t.UpdateParam
 		stale = true
 	}
 	return stale, "", nil
+}
+
+// Ping is a mock method
+func (client MockClient) Ping(_ context.Context) error {
+	return nil
+}
+
+// Close is a mock method
+func (client MockClient) Close() error {
+	return nil
 }
 
 // WarnOnHeadPullFailed is always true for the mock client

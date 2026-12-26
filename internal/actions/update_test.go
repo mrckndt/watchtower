@@ -109,15 +109,14 @@ var _ = Describe("the update action", func() {
 			})
 		})
 		When("updating a linked container with missing image info", func() {
-			It("should gracefully fail", func() {
+			It("should report the linked container as failed", func() {
 				client := CreateMockClient(getLinkedTestData(false), false, false)
 
 				report, err := actions.Update(client, types.UpdateParams{})
 				Expect(err).NotTo(HaveOccurred())
-				// Note: Linked containers that were skipped for recreation is not counted in Failed
-				// If this happens, an error is emitted to the logs, so a notification should still be sent.
 				Expect(report.Updated()).To(HaveLen(1))
-				Expect(report.Fresh()).To(HaveLen(1))
+				Expect(report.Failed()).To(HaveLen(1))
+				Expect(report.Fresh()).To(BeEmpty())
 			})
 		})
 	})

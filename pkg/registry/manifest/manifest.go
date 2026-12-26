@@ -22,7 +22,10 @@ func BuildManifestURL(container types.Container) (string, error) {
 		return "", errors.New("Parsed container image ref has no tag: " + normalizedRef.String())
 	}
 
-	host, _ := helpers.GetRegistryAddress(normalizedTaggedRef.Name())
+	host, err := helpers.GetRegistryAddress(normalizedTaggedRef.Name())
+	if err != nil {
+		return "", err
+	}
 	img, tag := ref.Path(normalizedTaggedRef), normalizedTaggedRef.Tag()
 
 	logrus.WithFields(logrus.Fields{

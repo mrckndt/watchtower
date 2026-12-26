@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -51,14 +52,19 @@ func getWithToken(handler http.Handler) map[string]string {
 
 var _ = Describe("the metrics API", func() {
 	httpAPI := api.New(token)
-	m := metricsAPI.New()
+	m, err := metricsAPI.New()
+	Expect(err).NotTo(HaveOccurred())
 
 	handleReq := httpAPI.RequireToken(m.Handle)
 	tryGetMetrics := func() map[string]string { return getWithToken(handleReq) }
 
 	It("should serve metrics", func() {
-
-		Expect(tryGetMetrics()).To(HaveKeyWithValue("watchtower_containers_updated", "0"))
+		baseline := tryGetMetrics()
+		Expect(baseline).To(HaveKey("watchtower_scans_total"))
+		baselineTotal, err := strconv.Atoi(baseline["watchtower_scans_total"])
+		Expect(err).NotTo(HaveOccurred())
+		baselineSkipped, err := strconv.Atoi(baseline["watchtower_scans_skipped"])
+		Expect(err).NotTo(HaveOccurred())
 
 		metric := &metrics.Metric{
 			Scanned: 4,
@@ -66,25 +72,25 @@ var _ = Describe("the metrics API", func() {
 			Failed:  1,
 		}
 
-		metrics.RegisterScan(metric)
-		Eventually(metrics.Default().QueueIsEmpty).Should(BeTrue())
+		Expect(metrics.RegisterScan(metric)).To(Succeed())
+		Eventually(m.Metrics.QueueIsEmpty).Should(BeTrue())
 
 		Eventually(tryGetMetrics).Should(SatisfyAll(
 			HaveKeyWithValue("watchtower_containers_updated", "3"),
 			HaveKeyWithValue("watchtower_containers_failed", "1"),
 			HaveKeyWithValue("watchtower_containers_scanned", "4"),
-			HaveKeyWithValue("watchtower_scans_total", "1"),
-			HaveKeyWithValue("watchtower_scans_skipped", "0"),
+			HaveKeyWithValue("watchtower_scans_total", strconv.Itoa(baselineTotal+1)),
+			HaveKeyWithValue("watchtower_scans_skipped", strconv.Itoa(baselineSkipped)),
 		))
 
 		for range 3 {
-			metrics.RegisterScan(nil)
+			Expect(metrics.RegisterScan(nil)).To(Succeed())
 		}
-		Eventually(metrics.Default().QueueIsEmpty).Should(BeTrue())
+		Eventually(m.Metrics.QueueIsEmpty).Should(BeTrue())
 
 		Eventually(tryGetMetrics).Should(SatisfyAll(
-			HaveKeyWithValue("watchtower_scans_total", "4"),
-			HaveKeyWithValue("watchtower_scans_skipped", "3"),
+			HaveKeyWithValue("watchtower_scans_total", strconv.Itoa(baselineTotal+4)),
+			HaveKeyWithValue("watchtower_scans_skipped", strconv.Itoa(baselineSkipped+3)),
 		))
 	})
 })

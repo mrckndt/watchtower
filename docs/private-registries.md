@@ -109,6 +109,10 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
 ```
 
+### Environment auth config and credential helpers
+
+Watchtower uses the Docker CLI credential resolution rules, including per-registry `credHelpers` entries in `config.json` and the `DOCKER_AUTH_CONFIG` environment variable. Registry authentication and digest requests are bounded by a fixed 30 second timeout.
+
 ## Credential helpers
 Some private Docker registries (the most prominent probably being AWS ECR) use non-standard ways of authentication.
 To be able to use this together with watchtower, we need to use a credential helper.

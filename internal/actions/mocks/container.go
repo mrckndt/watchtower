@@ -19,7 +19,7 @@ func CreateMockContainer(id string, name string, imageName string, created time.
 		ID:      id,
 		Image:   imageName,
 		Name:    name,
-		Created: created.String(),
+		Created: created.Format(time.RFC3339Nano),
 		HostConfig: &dockerContainer.HostConfig{
 			PortBindings: make(network.PortMap),
 		},
@@ -56,7 +56,7 @@ func CreateMockContainerWithImageInfoP(id string, name string, imageName string,
 		ID:      id,
 		Image:   imageName,
 		Name:    name,
-		Created: created.String(),
+		Created: created.Format(time.RFC3339Nano),
 		Config: &dockerContainer.Config{
 			Image:  imageName,
 			Labels: make(map[string]string),
@@ -85,7 +85,7 @@ func CreateMockContainerWithConfig(id string, name string, imageName string, run
 			Running:    running,
 			Restarting: restarting,
 		},
-		Created: created.String(),
+		Created: created.Format(time.RFC3339Nano),
 		HostConfig: &dockerContainer.HostConfig{
 			PortBindings: make(network.PortMap),
 		},
@@ -119,7 +119,7 @@ func CreateMockContainerWithLinks(id string, name string, imageName string, crea
 		ID:      id,
 		Image:   imageName,
 		Name:    name,
-		Created: created.String(),
+		Created: created.Format(time.RFC3339Nano),
 		HostConfig: &dockerContainer.HostConfig{
 			Links: links,
 		},

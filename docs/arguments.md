@@ -34,10 +34,6 @@ This can be used to avoid putting secrets in the configuration file or command l
 
 The following arguments are currently supported (including their corresponding `WATCHTOWER_` environment variables):
  - `notification-url`
- - `notification-email-server-password`
- - `notification-slack-hook-url`
- - `notification-msteams-hook`
- - `notification-gotify-token`
  - `http-api-token`
 
 ### Example docker-compose usage
@@ -314,7 +310,7 @@ Environment Variable: WATCHTOWER_NO_STARTUP_MESSAGE
 ```
 
 ## Run once
-Run an update attempt against a container name list one time immediately and exit.
+Run an update attempt against a container name list one time immediately and exit. A completed scan exits with status `0` even if individual container updates failed; hard errors such as listing containers or sorting dependencies exit nonzero.
 
 ```text
             Argument: --run-once, -R
@@ -415,8 +411,7 @@ Environment Variable: WATCHTOWER_TIMEOUT
 
 ## TLS Verification
 
-Use TLS when connecting to the Docker socket and verify the server's certificate. See below for options used to
-configure notifications.
+Use TLS when connecting to the Docker socket and verify the server's certificate.
 
 ```text
             Argument: --tlsverify
@@ -439,10 +434,10 @@ Environment Variable: WATCHTOWER_WARN_ON_HEAD_FAILURE
 
 ## Health check
 
-Returns a success exit code to enable usage with docker `HEALTHCHECK`. This check is naive and only returns checks whether there is another process running inside the container, as it is the only known form of failure state for watchtowers container.
+Returns a success exit code to enable usage with Docker `HEALTHCHECK`. The probe performs a bounded readiness check against the Docker daemon and, when the HTTP API is enabled, probes the local HTTP API listener on port `8080`.
 
 !!! note "Only for HEALTHCHECK use"
-    Never put this on the main container executable command line as it is only meant to be run from docker HEALTHCHECK.
+    Never put this on the main container executable command line as it is only meant to be run from docker HEALTHCHECK. Running it as the main watchtower process (PID 1) fails.
 
 ```text
             Argument: --health-check

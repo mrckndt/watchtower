@@ -7,25 +7,27 @@ import (
 )
 
 // ExecutePreChecks tries to run the pre-check lifecycle hook for all containers included by the current filter.
-func ExecutePreChecks(client container.Client, params types.UpdateParams) {
+func ExecutePreChecks(client container.Client, params types.UpdateParams) error {
 	containers, err := client.ListContainers(params.Filter)
 	if err != nil {
-		return
+		return err
 	}
 	for _, currentContainer := range containers {
 		ExecutePreCheckCommand(client, currentContainer)
 	}
+	return nil
 }
 
 // ExecutePostChecks tries to run the post-check lifecycle hook for all containers included by the current filter.
-func ExecutePostChecks(client container.Client, params types.UpdateParams) {
+func ExecutePostChecks(client container.Client, params types.UpdateParams) error {
 	containers, err := client.ListContainers(params.Filter)
 	if err != nil {
-		return
+		return err
 	}
 	for _, currentContainer := range containers {
 		ExecutePostCheckCommand(client, currentContainer)
 	}
+	return nil
 }
 
 // ExecutePreCheckCommand tries to run the pre-check lifecycle hook for a single container.

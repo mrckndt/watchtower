@@ -1,16 +1,16 @@
 package notifications
 
 import (
+	"testing"
+
+	"github.com/mrckndt/watchtower/internal/actions/mocks"
 	s "github.com/mrckndt/watchtower/pkg/session"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	log "github.com/sirupsen/logrus"
+	"github.com/stretchr/testify/require"
 )
 
-var _ = Describe("JSON template", func() {
-	When("using report templates", func() {
-		When("JSON template is used", func() {
-			It("should format the messages to the expected format", func() {
-				expected := `{
+func TestJSONTemplate(t *testing.T) {
+	expected := `{
 	"entries": [
 			{
 				"data": null,
@@ -110,9 +110,26 @@ var _ = Describe("JSON template", func() {
 		},
 		"title": "Watchtower updates on Mock"
 }`
-				data := mockDataFromStates(s.UpdatedState, s.FreshState, s.FailedState, s.SkippedState, s.UpdatedState)
-				Expect(getTemplatedResult(`json.v1`, false, data)).To(MatchJSON(expected))
-			})
-		})
-	})
-})
+
+	data := Data{
+		Title: "Watchtower updates on Mock",
+		Host:  "Mock",
+		Entries: []*log.Entry{{
+			Level:   log.InfoLevel,
+			Message: "foo Bar",
+		}},
+		Report: mocks.CreateMockProgressReport(
+			s.UpdatedState,
+			s.FreshState,
+			s.FailedState,
+			s.SkippedState,
+			s.UpdatedState,
+		),
+	}
+	tpl, err := getShoutrrrTemplate("json.v1", false)
+	require.NoError(t, err)
+	notifier := &shoutrrrTypeNotifier{template: tpl}
+	result, err := notifier.buildMessage(data)
+	require.NoError(t, err)
+	require.JSONEq(t, expected, result)
+}

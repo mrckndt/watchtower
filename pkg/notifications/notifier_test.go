@@ -1,377 +1,93 @@
 package notifications_test
 
 import (
-	"fmt"
-	"net/url"
+	"testing"
 	"time"
 
 	"github.com/mrckndt/watchtower/cmd"
 	"github.com/mrckndt/watchtower/internal/flags"
 	"github.com/mrckndt/watchtower/pkg/notifications"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/require"
 )
 
-var _ = Describe("notifications", func() {
-	Describe("the notifier", func() {
-		When("only empty notifier types are provided", func() {
-
-			command := cmd.NewRootCommand()
-			flags.RegisterNotificationFlags(command)
-
-			err := command.ParseFlags([]string{
-				"--notifications",
-				"shoutrrr",
-			})
-			Expect(err).NotTo(HaveOccurred())
-			notif := notifications.NewNotifier(command)
-
-			Expect(notif.GetNames()).To(BeEmpty())
-		})
-		When("title is overriden in flag", func() {
-			It("should use the specified hostname in the title", func() {
-				command := cmd.NewRootCommand()
-				flags.RegisterNotificationFlags(command)
-
-				err := command.ParseFlags([]string{
-					"--notifications-hostname",
-					"test.host",
-				})
-				Expect(err).NotTo(HaveOccurred())
-				data := notifications.GetTemplateData(command)
-				title := data.Title
-				Expect(title).To(Equal("Watchtower updates on test.host"))
-			})
-		})
-		When("no hostname can be resolved", func() {
-			It("should use the default simple title", func() {
-				title := notifications.GetTitle("", "")
-				Expect(title).To(Equal("Watchtower updates"))
-			})
-		})
-		When("title tag is set", func() {
-			It("should use the prefix in the title", func() {
-				command := cmd.NewRootCommand()
-				flags.RegisterNotificationFlags(command)
-
-				Expect(command.ParseFlags([]string{
-					"--notification-title-tag",
-					"PREFIX",
-				})).To(Succeed())
-
-				data := notifications.GetTemplateData(command)
-				Expect(data.Title).To(HavePrefix("[PREFIX]"))
-			})
-		})
-		When("legacy email tag is set", func() {
-			It("should use the prefix in the title", func() {
-				command := cmd.NewRootCommand()
-				flags.RegisterNotificationFlags(command)
-
-				Expect(command.ParseFlags([]string{
-					"--notification-email-subjecttag",
-					"PREFIX",
-				})).To(Succeed())
-
-				data := notifications.GetTemplateData(command)
-				Expect(data.Title).To(HavePrefix("[PREFIX]"))
-			})
-		})
-		When("the skip title flag is set", func() {
-			It("should return an empty title", func() {
-				command := cmd.NewRootCommand()
-				flags.RegisterNotificationFlags(command)
-
-				Expect(command.ParseFlags([]string{
-					"--notification-skip-title",
-				})).To(Succeed())
-
-				data := notifications.GetTemplateData(command)
-				Expect(data.Title).To(BeEmpty())
-			})
-		})
-		When("no delay is defined", func() {
-			It("should use the default delay", func() {
-				command := cmd.NewRootCommand()
-				flags.RegisterNotificationFlags(command)
-
-				delay := notifications.GetDelay(command, time.Duration(0))
-				Expect(delay).To(Equal(time.Duration(0)))
-			})
-		})
-		When("delay is defined", func() {
-			It("should use the specified delay", func() {
-				command := cmd.NewRootCommand()
-				flags.RegisterNotificationFlags(command)
-
-				err := command.ParseFlags([]string{
-					"--notifications-delay",
-					"5",
-				})
-				Expect(err).NotTo(HaveOccurred())
-				delay := notifications.GetDelay(command, time.Duration(0))
-				Expect(delay).To(Equal(time.Duration(5) * time.Second))
-			})
-		})
-		When("legacy delay is defined", func() {
-			It("should use the specified legacy delay", func() {
-				command := cmd.NewRootCommand()
-				flags.RegisterNotificationFlags(command)
-				delay := notifications.GetDelay(command, time.Duration(5)*time.Second)
-				Expect(delay).To(Equal(time.Duration(5) * time.Second))
-			})
-		})
-		When("legacy delay and delay is defined", func() {
-			It("should use the specified legacy delay and ignore the specified delay", func() {
-				command := cmd.NewRootCommand()
-				flags.RegisterNotificationFlags(command)
-
-				err := command.ParseFlags([]string{
-					"--notifications-delay",
-					"0",
-				})
-				Expect(err).NotTo(HaveOccurred())
-				delay := notifications.GetDelay(command, time.Duration(7)*time.Second)
-				Expect(delay).To(Equal(time.Duration(7) * time.Second))
-			})
-		})
-	})
-	Describe("the slack notifier", func() {
-		// builderFn := notifications.NewSlackNotifier
-
-		When("passing a discord url to the slack notifier", func() {
-			command := cmd.NewRootCommand()
-			flags.RegisterNotificationFlags(command)
-
-			channel := "123456789"
-			token := "abvsihdbau"
-			color := notifications.ColorInt
-			username := "mrckndtbot"
-			iconURL := "https://mrckndt.dev/watchtower-sq180.png"
-			expected := fmt.Sprintf("discord://%s@%s?color=0x%x&colordebug=0x0&colorerror=0x0&colorinfo=0x0&colorwarn=0x0&username=watchtower", token, channel, color)
-			buildArgs := func(url string) []string {
-				return []string{
-					"--notifications",
-					"slack",
-					"--notification-slack-hook-url",
-					url,
-				}
-			}
-
-			It("should return a discord url when using a hook url with the domain discord.com", func() {
-				hookURL := fmt.Sprintf("https://%s/api/webhooks/%s/%s/slack", "discord.com", channel, token)
-				testURL(buildArgs(hookURL), expected, time.Duration(0))
-			})
-			It("should return a discord url when using a hook url with the domain discordapp.com", func() {
-				hookURL := fmt.Sprintf("https://%s/api/webhooks/%s/%s/slack", "discordapp.com", channel, token)
-				testURL(buildArgs(hookURL), expected, time.Duration(0))
-			})
-			When("icon URL and username are specified", func() {
-				It("should return the expected URL", func() {
-					hookURL := fmt.Sprintf("https://%s/api/webhooks/%s/%s/slack", "discord.com", channel, token)
-					expectedOutput := fmt.Sprintf("discord://%s@%s?avatar=%s&color=0x%x&colordebug=0x0&colorerror=0x0&colorinfo=0x0&colorwarn=0x0&username=%s", token, channel, url.QueryEscape(iconURL), color, username)
-					expectedDelay := time.Duration(7) * time.Second
-					args := []string{
-						"--notifications",
-						"slack",
-						"--notification-slack-hook-url",
-						hookURL,
-						"--notification-slack-identifier",
-						username,
-						"--notification-slack-icon-url",
-						iconURL,
-						"--notifications-delay",
-						fmt.Sprint(expectedDelay.Seconds()),
-					}
-
-					testURL(args, expectedOutput, expectedDelay)
-				})
-			})
-		})
-		When("converting a slack service config into a shoutrrr url", func() {
-			command := cmd.NewRootCommand()
-			flags.RegisterNotificationFlags(command)
-			username := "mrckndtbot"
-			tokenA := "AAAAAAAAA"
-			tokenB := "BBBBBBBBB"
-			tokenC := "123456789123456789123456"
-			color := url.QueryEscape(notifications.ColorHex)
-			iconURL := "https://mrckndt.dev/watchtower-sq180.png"
-			iconEmoji := "whale"
-
-			When("icon URL is specified", func() {
-				It("should return the expected URL", func() {
-
-					hookURL := fmt.Sprintf("https://hooks.slack.com/services/%s/%s/%s", tokenA, tokenB, tokenC)
-					expectedOutput := fmt.Sprintf("slack://hook:%s-%s-%s@webhook?botname=%s&color=%s&icon=%s", tokenA, tokenB, tokenC, username, color, url.QueryEscape(iconURL))
-					expectedDelay := time.Duration(7) * time.Second
-
-					args := []string{
-						"--notifications",
-						"slack",
-						"--notification-slack-hook-url",
-						hookURL,
-						"--notification-slack-identifier",
-						username,
-						"--notification-slack-icon-url",
-						iconURL,
-						"--notifications-delay",
-						fmt.Sprint(expectedDelay.Seconds()),
-					}
-
-					testURL(args, expectedOutput, expectedDelay)
-				})
-			})
-
-			When("icon emoji is specified", func() {
-				It("should return the expected URL", func() {
-					hookURL := fmt.Sprintf("https://hooks.slack.com/services/%s/%s/%s", tokenA, tokenB, tokenC)
-					expectedOutput := fmt.Sprintf("slack://hook:%s-%s-%s@webhook?botname=%s&color=%s&icon=%s", tokenA, tokenB, tokenC, username, color, iconEmoji)
-
-					args := []string{
-						"--notifications",
-						"slack",
-						"--notification-slack-hook-url",
-						hookURL,
-						"--notification-slack-identifier",
-						username,
-						"--notification-slack-icon-emoji",
-						iconEmoji,
-					}
-
-					testURL(args, expectedOutput, time.Duration(0))
-				})
-			})
-		})
-	})
-
-	Describe("the gotify notifier", func() {
-		When("converting a gotify service config into a shoutrrr url", func() {
-			It("should return the expected URL", func() {
-				command := cmd.NewRootCommand()
-				flags.RegisterNotificationFlags(command)
-
-				token := "aaa"
-				host := "shoutrrr.local"
-
-				expectedOutput := fmt.Sprintf("gotify://%s/%s?title=", host, token)
-
-				args := []string{
-					"--notifications",
-					"gotify",
-					"--notification-gotify-url",
-					fmt.Sprintf("https://%s", host),
-					"--notification-gotify-token",
-					token,
-				}
-
-				testURL(args, expectedOutput, time.Duration(0))
-			})
-		})
-	})
-
-	Describe("the teams notifier", func() {
-		When("converting a teams service config into a shoutrrr url", func() {
-			It("should return the expected URL", func() {
-				command := cmd.NewRootCommand()
-				flags.RegisterNotificationFlags(command)
-
-				tokenA := "11111111-4444-4444-8444-cccccccccccc@22222222-4444-4444-8444-cccccccccccc"
-				tokenB := "33333333012222222222333333333344"
-				tokenC := "44444444-4444-4444-8444-cccccccccccc"
-				color := url.QueryEscape(notifications.ColorHex)
-
-				hookURL := fmt.Sprintf("https://outlook.office.com/webhook/%s/IncomingWebhook/%s/%s", tokenA, tokenB, tokenC)
-				expectedOutput := fmt.Sprintf("teams://%s/%s/%s?color=%s", tokenA, tokenB, tokenC, color)
-
-				args := []string{
-					"--notifications",
-					"msteams",
-					"--notification-msteams-hook",
-					hookURL,
-				}
-
-				testURL(args, expectedOutput, time.Duration(0))
-			})
-		})
-	})
-
-	Describe("the email notifier", func() {
-		When("converting an email service config into a shoutrrr url", func() {
-			It("should set the from address in the URL", func() {
-				fromAddress := "lala@example.com"
-				expectedOutput := buildExpectedURL("mrckndtbot", "secret-password", "mail.mrckndt.dev", 25, fromAddress, "mail@example.com", "Plain")
-				expectedDelay := time.Duration(7) * time.Second
-
-				args := []string{
-					"--notifications",
-					"email",
-					"--notification-email-from",
-					fromAddress,
-					"--notification-email-to",
-					"mail@example.com",
-					"--notification-email-server-user",
-					"mrckndtbot",
-					"--notification-email-server-password",
-					"secret-password",
-					"--notification-email-server",
-					"mail.mrckndt.dev",
-					"--notifications-delay",
-					fmt.Sprint(expectedDelay.Seconds()),
-				}
-				testURL(args, expectedOutput, expectedDelay)
-			})
-
-			It("should return the expected URL", func() {
-
-				fromAddress := "sender@example.com"
-				toAddress := "receiver@example.com"
-				expectedOutput := buildExpectedURL("mrckndtbot", "secret-password", "mail.mrckndt.dev", 25, fromAddress, toAddress, "Plain")
-				expectedDelay := time.Duration(7) * time.Second
-
-				args := []string{
-					"--notifications",
-					"email",
-					"--notification-email-from",
-					fromAddress,
-					"--notification-email-to",
-					toAddress,
-					"--notification-email-server-user",
-					"mrckndtbot",
-					"--notification-email-server-password",
-					"secret-password",
-					"--notification-email-server",
-					"mail.mrckndt.dev",
-					"--notification-email-delay",
-					fmt.Sprint(expectedDelay.Seconds()),
-				}
-
-				testURL(args, expectedOutput, expectedDelay)
-			})
-		})
-	})
-})
-
-func buildExpectedURL(username string, password string, host string, port int, from string, to string, auth string) string {
-	var template = "smtp://%s:%s@%s:%d/?auth=%s&fromaddress=%s&fromname=Watchtower&subject=&toaddresses=%s"
-	return fmt.Sprintf(template,
-		url.QueryEscape(username),
-		url.QueryEscape(password),
-		host, port, auth,
-		url.QueryEscape(from),
-		url.QueryEscape(to))
-}
-
-func testURL(args []string, expectedURL string, expectedDelay time.Duration) {
-	defer GinkgoRecover()
-
+func newNotificationCommand(t *testing.T, args ...string) *cobra.Command {
+	t.Helper()
 	command := cmd.NewRootCommand()
 	flags.RegisterNotificationFlags(command)
+	require.NoError(t, command.ParseFlags(args))
+	return command
+}
 
-	Expect(command.ParseFlags(args)).To(Succeed())
+func TestNewNotifierGenericConfiguration(t *testing.T) {
+	command := newNotificationCommand(t,
+		"--notifications-level", "debug",
+		"--notifications-delay", "1",
+		"--notifications-hostname", "test.host",
+		"--notification-title-tag", "PREFIX",
+		"--notification-url", "logger://",
+		"--notification-template", "{{ .Title }}",
+		"--notification-report",
+		"--notification-log-stdout",
+	)
 
-	urls, delay := notifications.AppendLegacyUrls([]string{}, command)
+	notifier, err := notifications.NewNotifier(command)
+	require.NoError(t, err)
+	require.Equal(t, []string{"logger"}, notifier.GetNames())
+	notifier.Close()
+	notifier.Close()
+}
 
-	Expect(urls).To(ContainElement(expectedURL))
-	Expect(delay).To(Equal(expectedDelay))
+func TestNewNotifierWithoutURLs(t *testing.T) {
+	command := newNotificationCommand(t)
+	notifier, err := notifications.NewNotifier(command)
+	require.NoError(t, err)
+	require.Empty(t, notifier.GetNames())
+	notifier.Close()
+}
+
+func TestNewNotifierRejectsInvalidLevel(t *testing.T) {
+	command := newNotificationCommand(t, "--notifications-level", "invalid-level")
+	notifier, err := notifications.NewNotifier(command)
+	require.Error(t, err)
+	require.Nil(t, notifier)
+}
+
+func TestGetTemplateData(t *testing.T) {
+	t.Run("hostname override", func(t *testing.T) {
+		command := newNotificationCommand(t, "--notifications-hostname", "test.host")
+		data, err := notifications.GetTemplateData(command)
+		require.NoError(t, err)
+		require.Equal(t, "Watchtower updates on test.host", data.Title)
+	})
+
+	t.Run("title tag", func(t *testing.T) {
+		command := newNotificationCommand(t, "--notification-title-tag", "PREFIX")
+		data, err := notifications.GetTemplateData(command)
+		require.NoError(t, err)
+		require.Contains(t, data.Title, "[PREFIX]")
+	})
+
+	t.Run("skip title", func(t *testing.T) {
+		command := newNotificationCommand(t, "--notification-skip-title")
+		data, err := notifications.GetTemplateData(command)
+		require.NoError(t, err)
+		require.Empty(t, data.Title)
+	})
+}
+
+func TestGetTitleDefault(t *testing.T) {
+	require.Equal(t, "Watchtower updates", notifications.GetTitle("", ""))
+}
+
+func TestGetDelay(t *testing.T) {
+	command := newNotificationCommand(t)
+	delay, err := notifications.GetDelay(command)
+	require.NoError(t, err)
+	require.Equal(t, time.Duration(0), delay)
+
+	command = newNotificationCommand(t, "--notifications-delay", "5")
+	delay, err = notifications.GetDelay(command)
+	require.NoError(t, err)
+	require.Equal(t, 5*time.Second, delay)
 }

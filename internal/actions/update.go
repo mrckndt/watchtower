@@ -22,7 +22,9 @@ func Update(client container.Client, params types.UpdateParams) (types.Report, e
 	progress := &session.Progress{}
 
 	if params.LifecycleHooks {
-		lifecycle.ExecutePreChecks(client, params)
+		if err := lifecycle.ExecutePreChecks(client, params); err != nil {
+			log.WithError(err).Error("Failed to list containers for lifecycle pre-checks")
+		}
 	}
 
 	containers, err := client.ListContainers(params.Filter)
@@ -69,7 +71,7 @@ func Update(client container.Client, params types.UpdateParams) (types.Report, e
 
 	var containersToUpdate []types.Container
 	for _, c := range containers {
-		if !c.IsMonitorOnly(params) {
+		if c.ToRestart() && !c.IsMonitorOnly(params) {
 			containersToUpdate = append(containersToUpdate, c)
 			progress.MarkForUpdate(c.ID())
 		}
@@ -85,7 +87,9 @@ func Update(client container.Client, params types.UpdateParams) (types.Report, e
 	}
 
 	if params.LifecycleHooks {
-		lifecycle.ExecutePostChecks(client, params)
+		if err := lifecycle.ExecutePostChecks(client, params); err != nil {
+			log.WithError(err).Error("Failed to list containers for lifecycle post-checks")
+		}
 	}
 	return progress.Report(), nil
 }
@@ -232,7 +236,7 @@ func restartStaleContainer(container types.Container, client container.Client, p
 	if container.IsWatchtower() {
 		if err := client.RenameContainer(container, util.RandName()); err != nil {
 			log.Error(err)
-			return nil
+			return err
 		}
 	}
 

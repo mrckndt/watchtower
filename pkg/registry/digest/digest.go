@@ -1,6 +1,7 @@
 package digest
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/mrckndt/watchtower/internal/meta"
 	"github.com/mrckndt/watchtower/pkg/registry/auth"
+	"github.com/mrckndt/watchtower/pkg/registry/helpers"
 	"github.com/mrckndt/watchtower/pkg/registry/manifest"
 	"github.com/mrckndt/watchtower/pkg/types"
 	"github.com/sirupsen/logrus"
@@ -21,13 +23,16 @@ import (
 const ContentDigestHeader = "Docker-Content-Digest"
 
 // CompareDigest ...
-func CompareDigest(container types.Container, registryAuth string) (bool, error) {
+func CompareDigest(ctx context.Context, container types.Container, registryAuth string) (bool, error) {
 	if !container.HasImageInfo() {
 		return false, errors.New("container image info missing")
 	}
 
-	registryAuth = TransformAuth(registryAuth)
-	token, err := auth.GetToken(container, registryAuth)
+	transformedAuth, err := TransformAuth(registryAuth)
+	if err != nil {
+		return false, err
+	}
+	token, err := auth.GetToken(ctx, container, transformedAuth)
 	if err != nil {
 		return false, err
 	}
@@ -37,7 +42,7 @@ func CompareDigest(container types.Container, registryAuth string) (bool, error)
 		return false, err
 	}
 
-	digest, err := GetDigest(digestURL, token)
+	digest, err := GetDigest(ctx, digestURL, token)
 	if err != nil {
 		return false, err
 	}
@@ -63,21 +68,50 @@ func CompareDigest(container types.Container, registryAuth string) (bool, error)
 }
 
 // TransformAuth from a base64 encoded json object to base64 encoded string
-func TransformAuth(registryAuth string) string {
-	b, _ := base64.StdEncoding.DecodeString(registryAuth)
-	credentials := &types.RegistryCredentials{}
-	_ = json.Unmarshal(b, credentials)
-
-	if credentials.Username != "" && credentials.Password != "" {
-		ba := []byte(fmt.Sprintf("%s:%s", credentials.Username, credentials.Password))
-		registryAuth = base64.StdEncoding.EncodeToString(ba)
+func TransformAuth(registryAuth string) (string, error) {
+	if registryAuth == "" {
+		return "", nil
 	}
 
-	return registryAuth
+	decoded, err := decodeAuthConfig(registryAuth)
+	if err != nil {
+		return "", fmt.Errorf("decode registry auth config: %w", err)
+	}
+	credentials := &types.RegistryCredentials{}
+	if err := json.Unmarshal(decoded, credentials); err != nil {
+		return "", fmt.Errorf("parse registry auth config: %w", err)
+	}
+	if credentials.Username == "" && credentials.Password == "" {
+		return "", nil
+	}
+	if credentials.Username == "" || credentials.Password == "" {
+		return "", errors.New("registry auth config must include both username and password")
+	}
+
+	basic := []byte(credentials.Username + ":" + credentials.Password)
+	return base64.StdEncoding.EncodeToString(basic), nil
+}
+
+func decodeAuthConfig(encoded string) ([]byte, error) {
+	encodings := []*base64.Encoding{
+		base64.URLEncoding,
+		base64.RawURLEncoding,
+		base64.StdEncoding,
+		base64.RawStdEncoding,
+	}
+	var lastErr error
+	for _, encoding := range encodings {
+		decoded, err := encoding.DecodeString(encoded)
+		if err == nil {
+			return decoded, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
 }
 
 // GetDigest from registry using a HEAD request to prevent rate limiting
-func GetDigest(url string, token string) (string, error) {
+func GetDigest(ctx context.Context, url string, token string) (string, error) {
 	tr := &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 		DialContext: (&net.Dialer{
@@ -90,18 +124,21 @@ func GetDigest(url string, token string) (string, error) {
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 	}
-	client := &http.Client{Transport: tr}
-	defer tr.CloseIdleConnections()
-
-	req, err := http.NewRequest("HEAD", url, nil)
-	if err != nil {
-		return "", err
+	client := &http.Client{
+		Transport: tr,
+		Timeout:   helpers.HTTPTimeout,
 	}
-	req.Header.Set("User-Agent", meta.UserAgent)
+	defer tr.CloseIdleConnections()
 
 	if token == "" {
 		return "", errors.New("could not fetch token")
 	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", meta.UserAgent)
 
 	// CREDENTIAL: Uncomment to log the request token
 	// logrus.WithField("token", token).Trace("Setting request token")
@@ -124,7 +161,7 @@ func GetDigest(url string, token string) (string, error) {
 		}
 	}()
 
-	if res.StatusCode != 200 {
+	if res.StatusCode != http.StatusOK {
 		wwwAuthHeader := res.Header.Get("www-authenticate")
 		if wwwAuthHeader == "" {
 			wwwAuthHeader = "not present"

@@ -1,9 +1,9 @@
 package metrics
 
 import (
-	"github.com/mrckndt/watchtower/pkg/metrics"
 	"net/http"
 
+	"github.com/mrckndt/watchtower/pkg/metrics"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
@@ -15,13 +15,16 @@ type Handler struct {
 }
 
 // New is a factory function creating a new Metrics instance
-func New() *Handler {
-	m := metrics.Default()
+func New() (*Handler, error) {
+	m, err := metrics.Default()
+	if err != nil {
+		return nil, err
+	}
 	handler := promhttp.Handler()
 
 	return &Handler{
 		Path:    "/v1/metrics",
 		Handle:  handler.ServeHTTP,
 		Metrics: m,
-	}
+	}, nil
 }

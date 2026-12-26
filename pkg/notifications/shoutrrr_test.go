@@ -1,379 +1,246 @@
 package notifications
 
 import (
+	"bytes"
+	"sync"
+	"testing"
 	"time"
 
 	"github.com/containrrr/shoutrrr/pkg/types"
 	"github.com/mrckndt/watchtower/internal/actions/mocks"
-	"github.com/mrckndt/watchtower/internal/flags"
 	s "github.com/mrckndt/watchtower/pkg/session"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-	"github.com/onsi/gomega/gbytes"
-	"github.com/sirupsen/logrus"
-	"github.com/spf13/cobra"
+	log "github.com/sirupsen/logrus"
+	"github.com/stretchr/testify/require"
 )
 
-var allButTrace = logrus.DebugLevel
-
-var legacyMockData = Data{
-	Entries: []*logrus.Entry{
-		{
-			Level:   logrus.InfoLevel,
-			Message: "foo Bar",
-		},
-	},
+type recordingRouter struct {
+	mu       sync.Mutex
+	messages []string
+	block    chan struct{}
+	started  chan struct{}
+	sent     chan struct{}
 }
 
-var mockDataMultipleEntries = Data{
-	Entries: []*logrus.Entry{
-		{
-			Level:   logrus.InfoLevel,
-			Message: "The situation is under control",
-		},
-		{
-			Level:   logrus.WarnLevel,
-			Message: "All the smoke might be covering up some problems",
-		},
-		{
-			Level:   logrus.ErrorLevel,
-			Message: "Turns out everything is on fire",
-		},
-	},
-}
-
-var mockDataAllFresh = Data{
-	Entries: []*logrus.Entry{},
-	Report:  mocks.CreateMockProgressReport(s.FreshState),
-}
-
-func mockDataFromStates(states ...s.State) Data {
-	hostname := "Mock"
-	prefix := ""
-	return Data{
-		Entries: legacyMockData.Entries,
-		Report:  mocks.CreateMockProgressReport(states...),
-		Title:   GetTitle(hostname, prefix),
-		Host:    hostname,
+func (r *recordingRouter) Send(message string, _ *types.Params) []error {
+	if r.started != nil {
+		close(r.started)
 	}
+	if r.block != nil {
+		<-r.block
+	}
+	r.mu.Lock()
+	r.messages = append(r.messages, message)
+	r.mu.Unlock()
+	if r.sent != nil {
+		close(r.sent)
+	}
+	return nil
 }
 
-var _ = Describe("Shoutrrr", func() {
-	var logBuffer *gbytes.Buffer
+func (r *recordingRouter) allMessages() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.messages...)
+}
 
-	BeforeEach(func() {
-		logBuffer = gbytes.NewBuffer()
-		logrus.SetOutput(logBuffer)
-		logrus.SetLevel(logrus.TraceLevel)
-		logrus.SetFormatter(&logrus.TextFormatter{
-			DisableColors:    true,
-			DisableTimestamp: true,
-		})
+func TestNotificationTemplates(t *testing.T) {
+	t.Run("simple default template", func(t *testing.T) {
+		data := Data{Entries: []*log.Entry{{Message: "foo bar"}}}
+		expectTemplated(t, "", true, data, "foo bar\n")
 	})
 
-	When("passing a common template name", func() {
-		It("should format using that template", func() {
-			expected := `
-updt1 (mock/updt1:latest): Updated
-`[1:]
-			data := mockDataFromStates(s.UpdatedState)
-			Expect(getTemplatedResult(`porcelain.v1.summary-no-log`, false, data)).To(Equal(expected))
-		})
+	t.Run("simple custom template", func(t *testing.T) {
+		tplString := `{{range .}}{{.Level}}: {{.Message}}{{println}}{{end}}`
+		data := Data{Entries: []*log.Entry{{Level: log.InfoLevel, Message: "foo bar"}}}
+		expectTemplated(t, tplString, true, data, "info: foo bar\n")
 	})
 
-	When("adding a log hook", func() {
-		When("it has not been added before", func() {
-			It("should be added to the logrus hooks", func() {
-				level := logrus.TraceLevel
-				hooksBefore := len(logrus.StandardLogger().Hooks[level])
-				shoutrrr := createNotifier([]string{}, level, "", true, StaticData{}, false, time.Second)
-				shoutrrr.AddLogHook()
-				hooksAfter := len(logrus.StandardLogger().Hooks[level])
-				Expect(hooksAfter).To(BeNumerically(">", hooksBefore))
-			})
-		})
-		When("it is being added a second time", func() {
-			It("should not be added to the logrus hooks", func() {
-				level := logrus.TraceLevel
-				shoutrrr := createNotifier([]string{}, level, "", true, StaticData{}, false, time.Second)
-				shoutrrr.AddLogHook()
-				hooksBefore := len(logrus.StandardLogger().Hooks[level])
-				shoutrrr.AddLogHook()
-				hooksAfter := len(logrus.StandardLogger().Hooks[level])
-				Expect(hooksAfter).To(Equal(hooksBefore))
-			})
-		})
+	t.Run("invalid custom template falls back to default", func(t *testing.T) {
+		tpl, err := getShoutrrrTemplate(`{{ intentionalSyntaxError`, true)
+		require.Error(t, err)
+		require.NotNil(t, tpl)
+		notifier := &shoutrrrTypeNotifier{template: tpl, simpleTemplate: true}
+		msg, err := notifier.buildMessage(Data{Entries: []*log.Entry{{Message: "foo bar"}}})
+		require.NoError(t, err)
+		require.Equal(t, "foo bar\n", msg)
 	})
 
-	When("using legacy templates", func() {
-
-		When("no custom template is provided", func() {
-			It("should format the messages using the default template", func() {
-				cmd := new(cobra.Command)
-				flags.RegisterNotificationFlags(cmd)
-
-				shoutrrr := createNotifier([]string{}, logrus.TraceLevel, "", true, StaticData{}, false, time.Second)
-
-				entries := []*logrus.Entry{
-					{
-						Message: "foo bar",
-					},
-				}
-
-				s, err := shoutrrr.buildMessage(Data{Entries: entries})
-				Expect(err).NotTo(HaveOccurred())
-
-				Expect(s).To(Equal("foo bar\n"))
-			})
-		})
-		When("given a valid custom template", func() {
-			It("should format the messages using the custom template", func() {
-
-				tplString := `{{range .}}{{.Level}}: {{.Message}}{{println}}{{end}}`
-				tpl, err := getShoutrrrTemplate(tplString, true)
-				Expect(err).ToNot(HaveOccurred())
-
-				shoutrrr := &shoutrrrTypeNotifier{
-					template:       tpl,
-					legacyTemplate: true,
-				}
-
-				entries := []*logrus.Entry{
-					{
-						Level:   logrus.InfoLevel,
-						Message: "foo bar",
-					},
-				}
-
-				s, err := shoutrrr.buildMessage(Data{Entries: entries})
-				Expect(err).NotTo(HaveOccurred())
-
-				Expect(s).To(Equal("info: foo bar\n"))
-			})
-		})
-
-		Describe("the default template", func() {
-			When("all containers are fresh", func() {
-				It("should return an empty string", func() {
-					Expect(getTemplatedResult(``, true, mockDataAllFresh)).To(Equal(""))
-				})
-			})
-		})
-
-		When("given an invalid custom template", func() {
-			It("should format the messages using the default template", func() {
-				invNotif, err := createNotifierWithTemplate(`{{ intentionalSyntaxError`, true)
-				Expect(err).To(HaveOccurred())
-				invMsg, err := invNotif.buildMessage(legacyMockData)
-				Expect(err).NotTo(HaveOccurred())
-
-				defNotif, err := createNotifierWithTemplate(``, true)
-				Expect(err).ToNot(HaveOccurred())
-				defMsg, err := defNotif.buildMessage(legacyMockData)
-				Expect(err).ToNot(HaveOccurred())
-
-				Expect(invMsg).To(Equal(defMsg))
-			})
-		})
-
-		When("given a template that is using ToUpper function", func() {
-			It("should return the text in UPPER CASE", func() {
-				tplString := `{{range .}}{{ .Message | ToUpper }}{{end}}`
-				Expect(getTemplatedResult(tplString, true, legacyMockData)).To(Equal("FOO BAR"))
-			})
-		})
-
-		When("given a template that is using ToLower function", func() {
-			It("should return the text in lower case", func() {
-				tplString := `{{range .}}{{ .Message | ToLower }}{{end}}`
-				Expect(getTemplatedResult(tplString, true, legacyMockData)).To(Equal("foo bar"))
-			})
-		})
-
-		When("given a template that is using Title function", func() {
-			It("should return the text in Title Case", func() {
-				tplString := `{{range .}}{{ .Message | Title }}{{end}}`
-				Expect(getTemplatedResult(tplString, true, legacyMockData)).To(Equal("Foo Bar"))
-			})
-		})
-
+	t.Run("template functions", func(t *testing.T) {
+		entries := Data{Entries: []*log.Entry{{Message: "foo bar"}}}
+		expectTemplated(t, `{{range .}}{{ .Message | ToUpper }}{{end}}`, true, entries, "FOO BAR")
+		expectTemplated(t, `{{range .}}{{ .Message | ToLower }}{{end}}`, true, entries, "foo bar")
+		expectTemplated(t, `{{range .}}{{ .Message | Title }}{{end}}`, true, entries, "Foo Bar")
 	})
 
-	When("using report templates", func() {
-		When("no custom template is provided", func() {
-			It("should format the messages using the default template", func() {
-				expected := `4 Scanned, 2 Updated, 1 Failed
+	t.Run("all fresh report produces empty message", func(t *testing.T) {
+		expectTemplated(t, "", false, mockDataFromStates(s.FreshState), "")
+	})
+
+	t.Run("report default template", func(t *testing.T) {
+		expected := `4 Scanned, 2 Updated, 1 Failed
 - updt1 (mock/updt1:latest): 01d110000000 updated to d0a110000000
 - updt2 (mock/updt2:latest): 01d120000000 updated to d0a120000000
 - frsh1 (mock/frsh1:latest): Fresh
 - skip1 (mock/skip1:latest): Skipped: unpossible
 - fail1 (mock/fail1:latest): Failed: accidentally the whole container`
-				data := mockDataFromStates(s.UpdatedState, s.FreshState, s.FailedState, s.SkippedState, s.UpdatedState)
-				Expect(getTemplatedResult(``, false, data)).To(Equal(expected))
-			})
-
-		})
-
-		When("using a template referencing Title", func() {
-			It("should contain the title in the output", func() {
-				expected := `Watchtower updates on Mock`
-				data := mockDataFromStates(s.UpdatedState)
-				Expect(getTemplatedResult(`{{ .Title }}`, false, data)).To(Equal(expected))
-			})
-		})
-
-		When("using a template referencing Host", func() {
-			It("should contain the hostname in the output", func() {
-				expected := `Mock`
-				data := mockDataFromStates(s.UpdatedState)
-				Expect(getTemplatedResult(`{{ .Host }}`, false, data)).To(Equal(expected))
-			})
-		})
-
-		Describe("the default template", func() {
-			When("all containers are fresh", func() {
-				It("should return an empty string", func() {
-					Expect(getTemplatedResult(``, false, mockDataAllFresh)).To(Equal(""))
-				})
-			})
-			When("at least one container was updated", func() {
-				It("should send a report", func() {
-					expected := `1 Scanned, 1 Updated, 0 Failed
-- updt1 (mock/updt1:latest): 01d110000000 updated to d0a110000000`
-					data := mockDataFromStates(s.UpdatedState)
-					Expect(getTemplatedResult(``, false, data)).To(Equal(expected))
-				})
-			})
-			When("at least one container failed to update", func() {
-				It("should send a report", func() {
-					expected := `1 Scanned, 0 Updated, 1 Failed
-- fail1 (mock/fail1:latest): Failed: accidentally the whole container`
-					data := mockDataFromStates(s.FailedState)
-					Expect(getTemplatedResult(``, false, data)).To(Equal(expected))
-				})
-			})
-			When("the report is nil", func() {
-				It("should return the logged entries", func() {
-					expected := `The situation is under control
-All the smoke might be covering up some problems
-Turns out everything is on fire
-`
-					Expect(getTemplatedResult(``, false, mockDataMultipleEntries)).To(Equal(expected))
-				})
-			})
-		})
+		data := mockDataFromStates(s.UpdatedState, s.FreshState, s.FailedState, s.SkippedState, s.UpdatedState)
+		expectTemplated(t, "", false, data, expected)
 	})
 
-	When("batching notifications", func() {
-		When("no messages are queued", func() {
-			It("should not send any notification", func() {
-				shoutrrr := createNotifier([]string{"logger://"}, allButTrace, "", true, StaticData{}, false, time.Duration(0))
-				shoutrrr.StartNotification()
-				shoutrrr.SendNotification(nil)
-				Consistently(logBuffer).ShouldNot(gbytes.Say(`Shoutrrr:`))
-			})
-		})
-		When("at least one message is queued", func() {
-			It("should send a notification", func() {
-				shoutrrr := createNotifier([]string{"logger://"}, allButTrace, "", true, StaticData{}, false, time.Duration(0))
-				shoutrrr.AddLogHook()
-				shoutrrr.StartNotification()
-				logrus.Info("This log message is sponsored by MrckndtVPN")
-				shoutrrr.SendNotification(nil)
-				Eventually(logBuffer).Should(gbytes.Say(`Shoutrrr: This log message is sponsored by MrckndtVPN`))
-			})
-		})
+	t.Run("report template fields", func(t *testing.T) {
+		data := mockDataFromStates(s.UpdatedState)
+		expectTemplated(t, `{{ .Title }}`, false, data, "Watchtower updates on Mock")
+		expectTemplated(t, `{{ .Host }}`, false, data, "Mock")
 	})
 
-	When("the title data field is empty", func() {
-		It("should not have set the title param", func() {
-			shoutrrr := createNotifier([]string{"logger://"}, allButTrace, "", true, StaticData{
-				Host:  "test.host",
-				Title: "",
-			}, false, time.Second)
-			_, found := shoutrrr.params.Title()
-			Expect(found).ToNot(BeTrue())
-		})
+	t.Run("nil report uses simple entries", func(t *testing.T) {
+		data := Data{Entries: []*log.Entry{
+			{Message: "The situation is under control"},
+			{Message: "All the smoke might be covering up some problems"},
+			{Message: "Turns out everything is on fire"},
+		}}
+		expected := "The situation is under control\nAll the smoke might be covering up some problems\nTurns out everything is on fire\n"
+		expectTemplated(t, "", false, data, expected)
 	})
 
-	When("sending notifications", func() {
-
-		It("SlowNotificationNotSent", func() {
-			_, blockingRouter := sendNotificationsWithBlockingRouter(true)
-
-			Eventually(blockingRouter.sent).Should(Not(Receive()))
-
-		})
-
-		It("SlowNotificationSent", func() {
-			shoutrrr, blockingRouter := sendNotificationsWithBlockingRouter(true)
-
-			blockingRouter.unlock <- true
-			shoutrrr.Close()
-
-			Eventually(blockingRouter.sent).Should(Receive(BeTrue()))
-		})
+	t.Run("porcelain common template", func(t *testing.T) {
+		data := mockDataFromStates(s.UpdatedState)
+		expectTemplated(t, "porcelain.v1.summary-no-log", false, data, "updt1 (mock/updt1:latest): Updated\n")
 	})
-})
-
-type blockingRouter struct {
-	unlock chan bool
-	sent   chan bool
 }
 
-func (b blockingRouter) Send(_ string, _ *types.Params) []error {
-	<-b.unlock
-	b.sent <- true
-	return nil
+func TestNotificationBatchAndClose(t *testing.T) {
+	t.Run("no queued messages sends nothing", func(t *testing.T) {
+		router := &recordingRouter{}
+		notifier := testNotifier(t, router, "", true)
+		notifier.StartNotification()
+		require.NoError(t, notifier.SendNotification(nil))
+		notifier.Close()
+		require.Empty(t, router.allMessages())
+	})
+
+	t.Run("queued messages are sent and close waits", func(t *testing.T) {
+		router := &recordingRouter{
+			block:   make(chan struct{}),
+			started: make(chan struct{}),
+			sent:    make(chan struct{}),
+		}
+		notifier := testNotifier(t, router, "", true)
+		notifier.StartNotification()
+		require.NoError(t, notifier.Fire(&log.Entry{Message: "foo bar"}))
+		require.NoError(t, notifier.SendNotification(nil))
+
+		select {
+		case <-router.started:
+		case <-time.After(time.Second):
+			t.Fatal("router did not start sending")
+		}
+		close(router.block)
+		notifier.Close()
+		notifier.Close()
+		require.Equal(t, []string{"foo bar\n"}, router.allMessages())
+	})
+
+	t.Run("close without log hook is safe and idempotent", func(t *testing.T) {
+		router := &recordingRouter{}
+		notifier := testNotifier(t, router, "", true)
+		require.NoError(t, notifier.Fire(&log.Entry{Message: "direct"}))
+		notifier.Close()
+		notifier.Close()
+		require.Equal(t, []string{"direct\n"}, router.allMessages())
+	})
+
+	t.Run("template errors are synchronous and do not send partial output", func(t *testing.T) {
+		router := &recordingRouter{}
+		tpl, err := getShoutrrrTemplate(`{{ .Title }}{{ . | ToJSON }}`, false)
+		require.NoError(t, err)
+		notifier := &shoutrrrTypeNotifier{
+			template:       tpl,
+			simpleTemplate: false,
+			Router:         router,
+			data:           StaticData{Title: "partial"},
+			params:         &types.Params{},
+			done:           make(chan struct{}),
+		}
+
+		origOut := log.StandardLogger().Out
+		var buf bytes.Buffer
+		log.SetOutput(&buf)
+		defer log.SetOutput(origOut)
+
+		entry := &log.Entry{Message: "bad", Data: map[string]any{"unsupported": make(chan int)}}
+		err = notifier.Fire(entry)
+		require.Error(t, err)
+		require.Contains(t, buf.String(), "Notification template error")
+		require.Empty(t, router.allMessages())
+		notifier.Close()
+	})
+
+	t.Run("concurrent fire and close is race free", func(t *testing.T) {
+		router := &recordingRouter{}
+		notifier := testNotifier(t, router, "", true)
+
+		var wg sync.WaitGroup
+		for range 16 {
+			wg.Go(func() {
+				_ = notifier.Fire(&log.Entry{Message: "concurrent"})
+			})
+		}
+		wg.Go(func() {
+			notifier.Close()
+		})
+		wg.Wait()
+		notifier.Close()
+	})
 }
 
-func sendNotificationsWithBlockingRouter(legacy bool) (*shoutrrrTypeNotifier, *blockingRouter) {
-
-	router := &blockingRouter{
-		unlock: make(chan bool, 1),
-		sent:   make(chan bool, 1),
+func TestJSONTemplateErrorsPropagate(t *testing.T) {
+	tpl, err := getShoutrrrTemplate("json.v1", false)
+	require.NoError(t, err)
+	notifier := &shoutrrrTypeNotifier{template: tpl}
+	data := Data{
+		Title: "Mock",
+		Host:  "Mock",
+		Entries: []*log.Entry{{
+			Level:   log.InfoLevel,
+			Message: "foo Bar",
+			Data:    map[string]any{"unsupported": make(chan int)},
+		}},
 	}
-
-	tpl, err := getShoutrrrTemplate("", legacy)
-	Expect(err).NotTo(HaveOccurred())
-
-	shoutrrr := &shoutrrrTypeNotifier{
-		template:       tpl,
-		messages:       make(chan string, 1),
-		done:           make(chan bool),
-		Router:         router,
-		legacyTemplate: legacy,
-		params:         &types.Params{},
-		delay:          time.Duration(0),
-	}
-
-	entry := &logrus.Entry{
-		Message: "foo bar",
-	}
-
-	go sendNotifications(shoutrrr)
-
-	shoutrrr.StartNotification()
-	_ = shoutrrr.Fire(entry)
-
-	shoutrrr.SendNotification(nil)
-
-	return shoutrrr, router
+	msg, err := notifier.buildMessage(data)
+	require.Error(t, err)
+	require.Empty(t, msg)
 }
 
-func createNotifierWithTemplate(tplString string, legacy bool) (*shoutrrrTypeNotifier, error) {
-	tpl, err := getShoutrrrTemplate(tplString, legacy)
-
+func testNotifier(t *testing.T, router router, tplString string, simple bool) *shoutrrrTypeNotifier {
+	t.Helper()
+	tpl, err := getShoutrrrTemplate(tplString, simple)
+	require.NoError(t, err)
 	return &shoutrrrTypeNotifier{
 		template:       tpl,
-		legacyTemplate: legacy,
-	}, err
+		simpleTemplate: simple,
+		Router:         router,
+		params:         &types.Params{},
+		done:           make(chan struct{}),
+	}
 }
 
-func getTemplatedResult(tplString string, legacy bool, data Data) (msg string) {
-	notifier, err := createNotifierWithTemplate(tplString, legacy)
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	msg, err = notifier.buildMessage(data)
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	return msg
+func mockDataFromStates(states ...s.State) Data {
+	hostname := "Mock"
+	return Data{
+		Entries: []*log.Entry{{Level: log.InfoLevel, Message: "foo Bar"}},
+		Report:  mocks.CreateMockProgressReport(states...),
+		Title:   GetTitle(hostname, ""),
+		Host:    hostname,
+	}
+}
+
+func expectTemplated(t *testing.T, tplString string, simple bool, data Data, expected string) {
+	t.Helper()
+	tpl, err := getShoutrrrTemplate(tplString, simple)
+	require.NoError(t, err)
+	notifier := &shoutrrrTypeNotifier{template: tpl, simpleTemplate: simple}
+	msg, err := notifier.buildMessage(data)
+	require.NoError(t, err)
+	require.Equal(t, expected, msg)
 }

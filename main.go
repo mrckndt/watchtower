@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+
 	"github.com/mrckndt/watchtower/cmd"
 	log "github.com/sirupsen/logrus"
 )
@@ -10,5 +12,8 @@ func init() {
 }
 
 func main() {
-	cmd.Execute()
+	if err := cmd.Execute(); err != nil {
+		log.Error(err)
+		os.Exit(1)
+	}
 }

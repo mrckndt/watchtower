@@ -2,9 +2,12 @@ package notifications
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	stdlog "log"
 	"os"
 	"strings"
+	"sync"
 	"text/template"
 	"time"
 
@@ -18,10 +21,6 @@ import (
 // LocalLog is a logrus logger that does not send entries as notifications
 var LocalLog = log.WithField("notify", "no")
 
-const (
-	shoutrrrType = "shoutrrr"
-)
-
 type router interface {
 	Send(message string, params *types.Params) []error
 }
@@ -30,16 +29,22 @@ type router interface {
 type shoutrrrTypeNotifier struct {
 	Urls           []string
 	Router         router
-	entries        []*log.Entry
 	logLevel       log.Level
 	template       *template.Template
-	messages       chan string
-	done           chan bool
-	legacyTemplate bool
+	simpleTemplate bool
 	params         *types.Params
 	data           StaticData
-	receiving      bool
 	delay          time.Duration
+
+	mu            sync.Mutex
+	cond          *sync.Cond
+	queue         []string
+	entries       []*log.Entry
+	receiving     bool
+	workerStarted bool
+	closed        bool
+	done          chan struct{}
+	closeOnce     sync.Once
 }
 
 // GetScheme returns the scheme part of a Shoutrrr URL
@@ -60,27 +65,26 @@ func (n *shoutrrrTypeNotifier) GetNames() []string {
 	return names
 }
 
-// GetURLs returns a list of URLs for notification services that has been added
-func (n *shoutrrrTypeNotifier) GetURLs() []string {
-	return n.Urls
-}
-
-// AddLogHook adds the notifier as a receiver of log messages and starts a go func for processing them
+// AddLogHook adds the notifier as a receiver of log messages and starts the worker goroutine.
 func (n *shoutrrrTypeNotifier) AddLogHook() {
-	if n.receiving {
+	n.mu.Lock()
+	if n.receiving || n.closed {
+		n.mu.Unlock()
 		return
 	}
 	n.receiving = true
+	n.ensureWorkerLocked()
+	n.mu.Unlock()
 	log.AddHook(n)
-
-	// Do the sending in a separate goroutine, so we don't block the main process.
-	go sendNotifications(n)
 }
 
-func createNotifier(urls []string, level log.Level, tplString string, legacy bool, data StaticData, stdout bool, delay time.Duration) *shoutrrrTypeNotifier {
-	tpl, err := getShoutrrrTemplate(tplString, legacy)
+func createNotifier(urls []string, level log.Level, tplString string, simpleTemplate bool, data StaticData, stdout bool, delay time.Duration) (*shoutrrrTypeNotifier, error) {
+	tpl, err := getShoutrrrTemplate(tplString, simpleTemplate)
 	if err != nil {
 		log.Errorf("Could not use configured notification template: %s. Using default template", err)
+	}
+	if tpl == nil {
+		return nil, fmt.Errorf("initialize notification template: %w", err)
 	}
 
 	var logger types.StdLogger
@@ -91,7 +95,7 @@ func createNotifier(urls []string, level log.Level, tplString string, legacy boo
 	}
 	r, err := shoutrrr.NewSender(logger, urls...)
 	if err != nil {
-		log.Fatalf("Failed to initialize Shoutrrr notifications: %s\n", err.Error())
+		return nil, fmt.Errorf("failed to initialize Shoutrrr notifications: %w", err)
 	}
 
 	params := &types.Params{}
@@ -102,25 +106,61 @@ func createNotifier(urls []string, level log.Level, tplString string, legacy boo
 	return &shoutrrrTypeNotifier{
 		Urls:           urls,
 		Router:         r,
-		messages:       make(chan string, 1),
-		done:           make(chan bool),
 		logLevel:       level,
 		template:       tpl,
-		legacyTemplate: legacy,
+		simpleTemplate: simpleTemplate,
 		data:           data,
 		params:         params,
 		delay:          delay,
-	}
+		done:           make(chan struct{}),
+	}, nil
 }
 
-func sendNotifications(n *shoutrrrTypeNotifier) {
-	for msg := range n.messages {
-		time.Sleep(n.delay)
-		errs := n.Router.Send(msg, n.params)
+func (n *shoutrrrTypeNotifier) ensureWorkerLocked() {
+	if n.workerStarted {
+		return
+	}
+	if n.cond == nil {
+		n.cond = sync.NewCond(&n.mu)
+	}
+	if n.done == nil {
+		n.done = make(chan struct{})
+	}
+	n.workerStarted = true
+	go func() {
+		defer close(n.done)
+		n.sendNotifications()
+	}()
+}
 
+func (n *shoutrrrTypeNotifier) sendNotifications() {
+	for {
+		n.mu.Lock()
+		for len(n.queue) == 0 && !n.closed {
+			n.cond.Wait()
+		}
+		if len(n.queue) == 0 && n.closed {
+			n.mu.Unlock()
+			return
+		}
+		msg := n.queue[0]
+		n.queue = n.queue[1:]
+		n.mu.Unlock()
+
+		if n.delay > 0 {
+			timer := time.NewTimer(n.delay)
+			<-timer.C
+		}
+		if n.Router == nil {
+			continue
+		}
+		errs := n.Router.Send(msg, n.params)
 		for i, err := range errs {
 			if err != nil {
-				scheme := GetScheme(n.Urls[i])
+				scheme := "unknown"
+				if i < len(n.Urls) {
+					scheme = GetScheme(n.Urls[i])
+				}
 				// Use fmt so it doesn't trigger another notification.
 				LocalLog.WithFields(log.Fields{
 					"service": scheme,
@@ -129,14 +169,12 @@ func sendNotifications(n *shoutrrrTypeNotifier) {
 			}
 		}
 	}
-
-	n.done <- true
 }
 
 func (n *shoutrrrTypeNotifier) buildMessage(data Data) (string, error) {
 	var body bytes.Buffer
 	var templateData any = data
-	if n.legacyTemplate {
+	if n.simpleTemplate {
 		templateData = data.Entries
 	}
 	if err := n.template.Execute(&body, templateData); err != nil {
@@ -146,44 +184,73 @@ func (n *shoutrrrTypeNotifier) buildMessage(data Data) (string, error) {
 	return body.String(), nil
 }
 
-func (n *shoutrrrTypeNotifier) sendEntries(entries []*log.Entry, report t.Report) {
-	msg, err := n.buildMessage(Data{n.data, entries, report})
+func (n *shoutrrrTypeNotifier) sendEntries(entries []*log.Entry, report t.Report) error {
+	msg, err := n.buildMessage(Data{StaticData: n.data, Entries: entries, Report: report})
+	if err != nil {
+		LocalLog.WithError(err).Error("Notification template error")
+		return err
+	}
 
 	if msg == "" {
-		// Log in go func in case we entered from Fire to avoid stalling
-		go func() {
-			if err != nil {
-				LocalLog.WithError(err).Fatal("Notification template error")
-			} else if len(n.Urls) > 1 {
-				LocalLog.Info("Skipping notification due to empty message")
-			}
-		}()
-		return
+		if len(n.Urls) > 1 {
+			LocalLog.Info("Skipping notification due to empty message")
+		}
+		return nil
 	}
-	n.messages <- msg
+	return n.enqueue(msg)
+}
+
+func (n *shoutrrrTypeNotifier) enqueue(msg string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.closed {
+		return nil
+	}
+	n.queue = append(n.queue, msg)
+	n.ensureWorkerLocked()
+	n.cond.Signal()
+	return nil
 }
 
 // StartNotification begins queueing up messages to send them as a batch
 func (n *shoutrrrTypeNotifier) StartNotification() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.closed {
+		return
+	}
 	if n.entries == nil {
 		n.entries = make([]*log.Entry, 0, 10)
 	}
 }
 
 // SendNotification sends the queued up messages as a notification
-func (n *shoutrrrTypeNotifier) SendNotification(report t.Report) {
-	n.sendEntries(n.entries, report)
+func (n *shoutrrrTypeNotifier) SendNotification(report t.Report) error {
+	n.mu.Lock()
+	entries := n.entries
 	n.entries = nil
+	n.mu.Unlock()
+	return n.sendEntries(entries, report)
 }
 
 // Close prevents further messages from being queued and waits until all the currently queued up messages have been sent
 func (n *shoutrrrTypeNotifier) Close() {
-	close(n.messages)
+	n.closeOnce.Do(func() {
+		n.mu.Lock()
+		n.closed = true
+		started := n.workerStarted
+		done := n.done
+		if n.cond != nil {
+			n.cond.Broadcast()
+		}
+		n.mu.Unlock()
 
-	// Use fmt so it doesn't trigger another notification.
-	LocalLog.Info("Waiting for the notification goroutine to finish")
-
-	<-n.done
+		if started && done != nil {
+			// Use fmt so it doesn't trigger another notification.
+			LocalLog.Info("Waiting for the notification goroutine to finish")
+			<-done
+		}
+	})
 }
 
 // Levels return what log levels trigger notifications
@@ -193,21 +260,26 @@ func (n *shoutrrrTypeNotifier) Levels() []log.Level {
 
 // Fire is the hook that logrus calls on a new log message
 func (n *shoutrrrTypeNotifier) Fire(entry *log.Entry) error {
-	if entry.Data["notify"] == "no" {
+	if entry == nil || entry.Data["notify"] == "no" {
 		// Skip logging if explicitly tagged as non-notify
+		return nil
+	}
+	n.mu.Lock()
+	if n.closed {
+		n.mu.Unlock()
 		return nil
 	}
 	if n.entries != nil {
 		n.entries = append(n.entries, entry)
-	} else {
-		// Log output generated outside a cycle is sent immediately.
-		n.sendEntries([]*log.Entry{entry}, nil)
+		n.mu.Unlock()
+		return nil
 	}
-	return nil
+	n.mu.Unlock()
+	// Log output generated outside a cycle is sent immediately.
+	return n.sendEntries([]*log.Entry{entry}, nil)
 }
 
-func getShoutrrrTemplate(tplString string, legacy bool) (tpl *template.Template, err error) {
-
+func getShoutrrrTemplate(tplString string, simpleTemplate bool) (*template.Template, error) {
 	tplBase := template.New("").Funcs(templates.Funcs)
 
 	if builtin, found := commonTemplates[tplString]; found {
@@ -215,24 +287,22 @@ func getShoutrrrTemplate(tplString string, legacy bool) (tpl *template.Template,
 		tplString = builtin
 	}
 
-	// If we succeed in getting a non-empty template configuration
-	// try to parse the template string.
+	var parseErr error
 	if tplString != "" {
-		tpl, err = tplBase.Parse(tplString)
-	}
-
-	// If we had an error (either from parsing the template string
-	// or from getting the template configuration) or a
-	// template wasn't configured (the empty template string)
-	// fallback to using the default template.
-	if err != nil || tplString == "" {
-		defaultKey := `default`
-		if legacy {
-			defaultKey = `default-legacy`
+		tpl, err := tplBase.Parse(tplString)
+		if err == nil {
+			return tpl, nil
 		}
-
-		tpl = template.Must(tplBase.Parse(commonTemplates[defaultKey]))
+		parseErr = err
 	}
 
-	return
+	defaultKey := `default`
+	if simpleTemplate {
+		defaultKey = `default-simple`
+	}
+	tpl, err := tplBase.Parse(commonTemplates[defaultKey])
+	if err != nil {
+		return nil, errors.Join(parseErr, fmt.Errorf("parse default notification template: %w", err))
+	}
+	return tpl, parseErr
 }

@@ -2,6 +2,7 @@ package session
 
 import (
 	"github.com/mrckndt/watchtower/pkg/types"
+	log "github.com/sirupsen/logrus"
 )
 
 // Progress contains the current session container status
@@ -35,6 +36,10 @@ func (m Progress) AddScanned(cont types.Container, newImage types.ImageID) {
 func (m Progress) UpdateFailed(failures map[types.ContainerID]error) {
 	for id, err := range failures {
 		update := m[id]
+		if update == nil {
+			log.WithField("containerID", id).Warn("Cannot mark unknown container as failed")
+			continue
+		}
 		update.error = err
 		update.state = FailedState
 	}
@@ -47,7 +52,15 @@ func (m Progress) Add(update *ContainerStatus) {
 
 // MarkForUpdate marks the container identified by containerID for update
 func (m Progress) MarkForUpdate(containerID types.ContainerID) {
-	m[containerID].state = UpdatedState
+	update := m[containerID]
+	if update == nil {
+		log.WithField("containerID", containerID).Warn("Cannot mark unknown container for update")
+		return
+	}
+	if update.state == SkippedState || update.state == FailedState {
+		return
+	}
+	update.state = UpdatedState
 }
 
 // Report creates a new Report from a Progress instance

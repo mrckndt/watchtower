@@ -253,73 +253,6 @@ var _ = Describe("the client", func() {
 			})
 		})
 	})
-	Describe(`ExecuteCommand`, func() {
-		When(`logging`, func() {
-			It("should include container id field", func() {
-				client := dockerClient{
-					api:           docker,
-					ClientOptions: ClientOptions{},
-				}
-
-				// Capture logrus output in buffer
-				resetLogrus, logbuf := captureLogrus(logrus.DebugLevel)
-				defer resetLogrus()
-
-				user := ""
-				containerID := t.ContainerID("ex-cont-id")
-				execID := "ex-exec-id"
-				cmd := "exec-cmd"
-
-				mockServer.AppendHandlers(
-					// API.ContainerExecCreate
-					ghttp.CombineHandlers(
-						ghttp.VerifyRequest("POST", HaveSuffix("containers/%v/exec", containerID)),
-						ghttp.VerifyJSONRepresenting(dockerContainer.ExecCreateRequest{
-							User: user,
-							Tty:  true,
-							Cmd: []string{
-								"sh",
-								"-c",
-								cmd,
-							},
-						}),
-						ghttp.RespondWithJSONEncoded(http.StatusOK, dockerContainer.ExecCreateResponse{ID: execID}),
-					),
-					// API.ContainerExecStart
-					ghttp.CombineHandlers(
-						ghttp.VerifyRequest("POST", HaveSuffix("exec/%v/start", execID)),
-						ghttp.VerifyJSONRepresenting(dockerContainer.ExecStartRequest{
-							Detach: false,
-							Tty:    true,
-						}),
-						ghttp.RespondWith(http.StatusOK, nil),
-					),
-					// API.ContainerExecInspect
-					ghttp.CombineHandlers(
-						ghttp.VerifyRequest("GET", HaveSuffix("exec/ex-exec-id/json")),
-						ghttp.RespondWithJSONEncoded(http.StatusOK, dockerContainer.ExecInspectResponse{
-							ID:       execID,
-							Running:  false,
-							ExitCode: nil,
-							ProcessConfig: &dockerContainer.ExecProcessConfig{
-								Tty:        true,
-								Entrypoint: "sh",
-								Arguments:  []string{"-c", cmd},
-								User:       user,
-							},
-							ContainerID: string(containerID),
-						}),
-					),
-				)
-
-				_, err := client.ExecuteCommand(containerID, cmd, 1)
-				Expect(err).NotTo(HaveOccurred())
-				// Note: Since Execute requires opening up a raw TCP stream to the daemon for the output, this will fail
-				// when using the mock API server. Regardless of the outcome, the log should include the container ID
-				Eventually(logbuf).Should(gbytes.Say(`containerID="?ex-cont-id"?`))
-			})
-		})
-	})
 	Describe(`GetNetworkConfig`, func() {
 		When(`providing a container with network aliases`, func() {
 			It(`should omit the container ID alias without mutating inspected data`, func() {
@@ -450,6 +383,10 @@ var _ = Describe("the client", func() {
 
 			var createRequest dockerContainer.CreateRequest
 			mockServer.AppendHandlers(
+				ghttp.CombineHandlers(
+					ghttp.VerifyRequest("HEAD", "/_ping"),
+					ghttp.RespondWith(http.StatusOK, nil),
+				),
 				captureCreateRequestHandler(&createRequest, "created-id"),
 				ghttp.CombineHandlers(
 					ghttp.VerifyRequest("POST", HaveSuffix("/containers/created-id/start")),
@@ -492,6 +429,10 @@ var _ = Describe("the client", func() {
 
 			var createRequest dockerContainer.CreateRequest
 			mockServer.AppendHandlers(
+				ghttp.CombineHandlers(
+					ghttp.VerifyRequest("HEAD", "/_ping"),
+					ghttp.RespondWith(http.StatusOK, nil),
+				),
 				captureCreateRequestHandler(&createRequest, "created-id"),
 				ghttp.CombineHandlers(
 					ghttp.VerifyRequest("POST", MatchRegexp("/networks/net[12]/disconnect")),
@@ -546,6 +487,10 @@ var _ = Describe("legacy network creation flow", func() {
 			w.WriteHeader(http.StatusNoContent)
 		}
 		mockServer.AppendHandlers(
+			ghttp.CombineHandlers(
+				ghttp.VerifyRequest("HEAD", "/_ping"),
+				ghttp.RespondWith(http.StatusOK, nil),
+			),
 			captureCreateRequestHandler(&createRequest, "created-id"),
 			recordNetwork,
 			recordNetwork,
@@ -585,7 +530,8 @@ var _ = Describe("client API version negotiation", func() {
 		GinkgoT().Setenv("DOCKER_TLS_VERIFY", "")
 		GinkgoT().Setenv("DOCKER_API_VERSION", "")
 
-		client := NewClient(ClientOptions{})
+		client, err := NewClient(ClientOptions{})
+		Expect(err).NotTo(HaveOccurred())
 		containers, err := client.ListContainers(filters.NoFilter)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(containers).To(BeEmpty())
@@ -605,7 +551,8 @@ var _ = Describe("client API version negotiation", func() {
 		GinkgoT().Setenv("DOCKER_TLS_VERIFY", "")
 		GinkgoT().Setenv("DOCKER_API_VERSION", "1.45")
 
-		client := NewClient(ClientOptions{})
+		client, err := NewClient(ClientOptions{})
+		Expect(err).NotTo(HaveOccurred())
 		containers, err := client.ListContainers(filters.NoFilter)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(containers).To(BeEmpty())

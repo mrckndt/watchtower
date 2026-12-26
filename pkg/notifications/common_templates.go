@@ -1,7 +1,7 @@
 package notifications
 
 var commonTemplates = map[string]string{
-	`default-legacy`: "{{range .}}{{.Message}}{{println}}{{end}}",
+	`default-simple`: "{{range .}}{{.Message}}{{println}}{{end}}",
 
 	`default`: `
 {{- if .Report -}}
