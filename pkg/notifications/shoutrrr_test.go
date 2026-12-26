@@ -43,6 +43,37 @@ func (r *recordingRouter) allMessages() []string {
 	return append([]string(nil), r.messages...)
 }
 
+type gatedRouter struct {
+	mu       sync.Mutex
+	messages []string
+	started  chan struct{}
+	release  chan struct{}
+}
+
+func (r *gatedRouter) Send(message string, _ *types.Params) []error {
+	r.started <- struct{}{}
+	<-r.release
+	r.mu.Lock()
+	r.messages = append(r.messages, message)
+	r.mu.Unlock()
+	return nil
+}
+
+func (r *gatedRouter) allMessages() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.messages...)
+}
+
+func waitGatedSend(t *testing.T, started <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("router did not start sending")
+	}
+}
+
 func TestNotificationTemplates(t *testing.T) {
 	t.Run("simple default template", func(t *testing.T) {
 		data := Data{Entries: []*log.Entry{{Message: "foo bar"}}}
@@ -191,6 +222,95 @@ func TestNotificationBatchAndClose(t *testing.T) {
 		})
 		wg.Wait()
 		notifier.Close()
+	})
+
+	t.Run("full queue blocks enqueue until worker drains", func(t *testing.T) {
+		router := &gatedRouter{
+			started: make(chan struct{}, 4),
+			release: make(chan struct{}),
+		}
+		notifier := testNotifier(t, router, "", true)
+		t.Cleanup(func() {
+			close(router.release)
+			notifier.Close()
+		})
+
+		require.NoError(t, notifier.enqueue("one"))
+		waitGatedSend(t, router.started)
+		require.NoError(t, notifier.enqueue("two"))
+
+		third := make(chan error, 1)
+		go func() {
+			third <- notifier.enqueue("three")
+		}()
+		select {
+		case err := <-third:
+			t.Fatalf("enqueue returned while queue was full: %v", err)
+		case <-time.After(100 * time.Millisecond):
+		}
+
+		router.release <- struct{}{}
+		waitGatedSend(t, router.started)
+		select {
+		case err := <-third:
+			require.NoError(t, err)
+		case <-time.After(time.Second):
+			t.Fatal("enqueue did not resume after queue drained")
+		}
+
+		router.release <- struct{}{}
+		waitGatedSend(t, router.started)
+		router.release <- struct{}{}
+		notifier.Close()
+		require.Equal(t, []string{"one", "two", "three"}, router.allMessages())
+	})
+
+	t.Run("close releases blocked enqueue without queueing", func(t *testing.T) {
+		router := &gatedRouter{
+			started: make(chan struct{}, 4),
+			release: make(chan struct{}),
+		}
+		notifier := testNotifier(t, router, "", true)
+		t.Cleanup(func() {
+			close(router.release)
+			notifier.Close()
+		})
+
+		require.NoError(t, notifier.enqueue("one"))
+		waitGatedSend(t, router.started)
+		require.NoError(t, notifier.enqueue("two"))
+
+		third := make(chan error, 1)
+		go func() {
+			third <- notifier.enqueue("three")
+		}()
+		select {
+		case err := <-third:
+			t.Fatalf("enqueue returned while queue was full: %v", err)
+		case <-time.After(100 * time.Millisecond):
+		}
+
+		closed := make(chan struct{})
+		go func() {
+			notifier.Close()
+			close(closed)
+		}()
+		select {
+		case err := <-third:
+			require.NoError(t, err)
+		case <-time.After(time.Second):
+			t.Fatal("close did not release blocked enqueue")
+		}
+
+		router.release <- struct{}{}
+		waitGatedSend(t, router.started)
+		router.release <- struct{}{}
+		select {
+		case <-closed:
+		case <-time.After(time.Second):
+			t.Fatal("close did not finish after queue drained")
+		}
+		require.Equal(t, []string{"one", "two"}, router.allMessages())
 	})
 }
 

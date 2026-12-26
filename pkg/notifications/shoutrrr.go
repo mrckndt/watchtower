@@ -21,6 +21,8 @@ import (
 // LocalLog is a logrus logger that does not send entries as notifications
 var LocalLog = log.WithField("notify", "no")
 
+const queueCapacity = 1
+
 type router interface {
 	Send(message string, params *types.Params) []error
 }
@@ -145,6 +147,7 @@ func (n *shoutrrrTypeNotifier) sendNotifications() {
 		}
 		msg := n.queue[0]
 		n.queue = n.queue[1:]
+		n.cond.Broadcast()
 		n.mu.Unlock()
 
 		if n.delay > 0 {
@@ -206,9 +209,15 @@ func (n *shoutrrrTypeNotifier) enqueue(msg string) error {
 	if n.closed {
 		return nil
 	}
-	n.queue = append(n.queue, msg)
 	n.ensureWorkerLocked()
-	n.cond.Signal()
+	for len(n.queue) >= queueCapacity && !n.closed {
+		n.cond.Wait()
+	}
+	if n.closed {
+		return nil
+	}
+	n.queue = append(n.queue, msg)
+	n.cond.Broadcast()
 	return nil
 }
 
