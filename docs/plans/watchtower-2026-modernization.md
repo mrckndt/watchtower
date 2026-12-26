@@ -88,38 +88,38 @@
 
 ## Checks
 
-- [ ] C1 (G1) Minimum Go version is 1.27 (`go 1.27.0`) and local/CI/Docker toolchains resolve to current Go 1.27.5; `go test` passes the standard-version vet check without using newer stdlib APIs.
-- [ ] C2 (G1) A PR-triggered Ubuntu workflow runs and passes gofmt check, `go fix -diff`, vet, golangci-lint (current version), race/shuffle tests, tidy diff, and build; no CodeQL or CI `govulncheck` gate is added.
-- [ ] C3 (G1) Direct test dependencies are updated through Go tooling to current compatible releases; `go mod verify` passes and `robfig/cron` is migrated to v3 with `WithSeconds()` preserving six-field and `@every` schedules in tests and docs.
-- [ ] C4 (G1) Docker builder/runtime bases are current and consistent with Go 1.27.5; all workflow action pins resolve to tagged releases, not post-release master commits.
-- [ ] C5 (G2) Dead state, dead branch, unreachable return, redundant locals, hex formatting, mock map lookup, and update-lock duplication are removed; the existing suite remains unchanged and passes.
-- [ ] C6 (G2) Shared timeout parsing preserves behavior for empty, invalid, numeric, zero, and negative label values.
-- [ ] C7 (G2) Shared stale-image cleanup bookkeeping preserves rolling reverse order, non-rolling stop-all/restart-sorted order, `stoppedImages` guard, stale-only eligibility, and `Cleanup` gating.
-- [ ] C8 (G2) Consolidated update-handler lock path preserves blocking-with-images, nonblocking-without-images busy skip, and single run behavior; refactored mock filtering returns the same container set.
-- [ ] C9 (G3) URL-safe auth configs decode correctly, malformed auth returns an error, valid credentials with `-`/`_` produce correct Basic auth, and `CompareDigest` propagates auth errors instead of passing opaque JSON credentials.
-- [ ] C10 (G3) Token challenge, bearer token, digest HEAD, and pull comparison requests honor the fixed timeout and context cancellation; a stalled/slow registry returns an error within the bound without a goroutine or connection leak, and token bodies are bounded.
-- [ ] C11 (G3) Image pull consumes the stream for completion/errors; a daemon JSON error message surfaces as an error, while successful pulls close the response and preserve the digest-match skip path; pull stream uses the fixed 15m bound.
-- [ ] C12 (G3) Exec command starts exactly once through the chosen start path, closes the hijacked response on every outcome, enforces the existing per-container timeout across command/output read, and maps exit 0, 75, nonzero, and timeout correctly.
-- [ ] C13 (G3) Docker client operations propagate bounded contexts (fixed 30s control/metadata bound), and version-gated network logic ensures API negotiation before branching; existing negotiation tests plus an old-daemon first-call test pass.
-- [ ] C14 (G3) Image name resolution adds `:latest` only for untagged refs and handles registry ports, IPv6/registry authorities, and digest refs; digest-pinned images are rejected as pinned without noisy HEAD warnings.
-- [ ] C15 (G3) Container config/link/timeout edge cases do not panic; nil image config is guarded, malformed links are rejected/skipped, stop timeout distinguishes expiration from stop/removal and handles zero/negative values, and stop signal falls back to container/image configuration.
-- [ ] C16 (G3) Timestamp sorter parses both operands independently with deterministic invalid-time fallback, and dependency sorter lookup misses no longer remove index 0; tests cover mixed/invalid timestamps and lookup misses.
-- [ ] C17 (G3) Registry bearer handling rejects non-2xx/empty token and bounds body reads, registry address helper errors are propagated, and credential lookup propagates helper errors and honors per-registry `credHelpers`/`DOCKER_AUTH_CONFIG`.
-- [ ] C18 (G3) Cgroup ID matching accepts only hex characters and recognizes systemd scope paths (`docker-<id>.scope`) while rejecting non-matching paths.
-- [ ] C19 (G4) Clean SIGINT/SIGTERM exits 0 after scheduler stop, update wait, notifier close, and API shutdown; startup/list/update hard errors exit nonzero; Docker readiness uses bounded ping/retry and `--health-check` performs a bounded Docker and enabled-API readiness probe.
-- [ ] C20 (G4) Generic notifier close is safe without `AddLogHook`, idempotent, waits for pending sends, and template errors are synchronous without partial sends or fatal exits from goroutines; concurrent fire/close is race-free.
-- [ ] C21 (G4) HTTP API keeps `:8080`, uses its own mux and fixed server timeouts (read-header 10s, read 30s, idle 60s), returns listen errors, shuts down gracefully, bounds/drains request bodies with explicit statuses at 1 MiB, honors request context while waiting for update lock, and preserves busy-skip behavior.
-- [ ] C22 (G4) Metrics initialization is race-free with exactly one registration; `Close` stops and waits for the handler goroutine; concurrent `RegisterScan` and API initialization pass under `-race`.
-- [ ] C23 (G4) Startup API and startup notification ordering cannot race or drop the startup message when periodic polls are enabled.
-- [ ] C24 (G4) Lifecycle pre/post check container-list failures are surfaced/logged, and watchtower container rename failure is returned as a failed update instead of success.
-- [ ] C25 (G5) Skipped and failed containers remain Skipped/Failed even when image IDs match or containers are marked for update; Fresh is only unchanged successful scans; Progress unknown IDs do not panic; existing tests encoding old misclassification are updated.
-- [ ] C27 (G5) Filters handle empty names, digest image refs, nil/empty image semantics, and scope "none" descriptions safely; `FilterByNames` regex compilation behavior remains unchanged.
-- [ ] C28 (G5) Secret-file loading returns errors for missing flags, unreadable files, scanner errors/overlong lines, and close failures without panic or truncated secrets.
-- [ ] C29 (G5) Explicit false/empty Docker flags override truthy/non-empty environment values as intended, with flag/env precedence tests.
-- [ ] C30 (G5) Legacy notifier removal is complete: old email/Slack/MSTeams/Gotify flags/env, TLS-skip options, legacy conversion code, `notify-upgrade`, and legacy docs/tests are removed with migration guidance; generic shoutrrr `--notification-url`, templates, levels, reporting, stdout, hostname, and delay settings still work with tests.
-- [ ] C31 (G5) Template JSON errors propagate rather than becoming ordinary notification text, and generic notification templates/tests remain compatible after legacy removal.
-- [ ] C32 (G6) Touched production packages contain no non-main fatal/exit/panic paths, bare assertions, or unchecked goroutine spawns; test mock helper formatting/JSON/assertion defects are fixed.
-- [ ] C33 (G6) Final full verification passes: gofmt, `go fix -diff`, vet, golangci-lint, tidy diff, build, full tests, race/shuffle tests, goroutine-leak checks, and docs updated for all changed behavior; optional local `govulncheck` behavior is documented.
+- [x] C1 (G1) Minimum Go version is 1.27 (`go 1.27.0`) and local/CI/Docker toolchains resolve to current Go 1.27.5; `go test` passes the standard-version vet check without using newer stdlib APIs.
+- [x] C2 (G1) A PR-triggered Ubuntu workflow runs and passes gofmt check, `go fix -diff`, vet, golangci-lint (current version), race/shuffle tests, tidy diff, and build; no CodeQL or CI `govulncheck` gate is added.
+- [x] C3 (G1) Direct test dependencies are updated through Go tooling to current compatible releases; `go mod verify` passes and `robfig/cron` is migrated to v3 with `WithSeconds()` preserving six-field and `@every` schedules in tests and docs.
+- [x] C4 (G1) Docker builder/runtime bases are current and consistent with Go 1.27.5; all workflow action pins resolve to tagged releases, not post-release master commits.
+- [x] C5 (G2) Dead state, dead branch, unreachable return, redundant locals, hex formatting, mock map lookup, and update-lock duplication are removed; the existing suite remains unchanged and passes.
+- [x] C6 (G2) Shared timeout parsing preserves behavior for empty, invalid, numeric, zero, and negative label values.
+- [x] C7 (G2) Shared stale-image cleanup bookkeeping preserves rolling reverse order, non-rolling stop-all/restart-sorted order, `stoppedImages` guard, stale-only eligibility, and `Cleanup` gating.
+- [x] C8 (G2) Consolidated update-handler lock path preserves blocking-with-images, nonblocking-without-images busy skip, and single run behavior; refactored mock filtering returns the same container set.
+- [x] C9 (G3) URL-safe auth configs decode correctly, malformed auth returns an error, valid credentials with `-`/`_` produce correct Basic auth, and `CompareDigest` propagates auth errors instead of passing opaque JSON credentials.
+- [x] C10 (G3) Token challenge, bearer token, digest HEAD, and pull comparison requests honor the fixed timeout and context cancellation; a stalled/slow registry returns an error within the bound without a goroutine or connection leak, and token bodies are bounded.
+- [x] C11 (G3) Image pull consumes the stream for completion/errors; a daemon JSON error message surfaces as an error, while successful pulls close the response and preserve the digest-match skip path; pull stream uses the fixed 15m bound.
+- [x] C12 (G3) Exec command starts exactly once through the chosen start path, closes the hijacked response on every outcome, enforces the existing per-container timeout across command/output read, and maps exit 0, 75, nonzero, and timeout correctly.
+- [x] C13 (G3) Docker client operations propagate bounded contexts (fixed 30s control/metadata bound), and version-gated network logic ensures API negotiation before branching; existing negotiation tests plus an old-daemon first-call test pass.
+- [x] C14 (G3) Image name resolution adds `:latest` only for untagged refs and handles registry ports, IPv6/registry authorities, and digest refs; digest-pinned images are rejected as pinned without noisy HEAD warnings.
+- [x] C15 (G3) Container config/link/timeout edge cases do not panic; nil image config is guarded, malformed links are rejected/skipped, stop timeout distinguishes expiration from stop/removal and handles zero/negative values, and stop signal falls back to container/image configuration.
+- [x] C16 (G3) Timestamp sorter parses both operands independently with deterministic invalid-time fallback, and dependency sorter lookup misses no longer remove index 0; tests cover mixed/invalid timestamps and lookup misses.
+- [x] C17 (G3) Registry bearer handling rejects non-2xx/empty token and bounds body reads, registry address helper errors are propagated, and credential lookup propagates helper errors and honors per-registry `credHelpers`/`DOCKER_AUTH_CONFIG`.
+- [x] C18 (G3) Cgroup ID matching accepts only hex characters and recognizes systemd scope paths (`docker-<id>.scope`) while rejecting non-matching paths.
+- [x] C19 (G4) Clean SIGINT/SIGTERM exits 0 after scheduler stop, update wait, notifier close, and API shutdown; startup/list/update hard errors exit nonzero; Docker readiness uses bounded ping/retry and `--health-check` performs a bounded Docker and enabled-API readiness probe.
+- [x] C20 (G4) Generic notifier close is safe without `AddLogHook`, idempotent, waits for pending sends, and template errors are synchronous without partial sends or fatal exits from goroutines; concurrent fire/close is race-free.
+- [x] C21 (G4) HTTP API keeps `:8080`, uses its own mux and fixed server timeouts (read-header 10s, read 30s, idle 60s), returns listen errors, shuts down gracefully, bounds/drains request bodies with explicit statuses at 1 MiB, honors request context while waiting for update lock, and preserves busy-skip behavior.
+- [x] C22 (G4) Metrics initialization is race-free with exactly one registration; `Close` stops and waits for the handler goroutine; concurrent `RegisterScan` and API initialization pass under `-race`.
+- [x] C23 (G4) Startup API and startup notification ordering cannot race or drop the startup message when periodic polls are enabled.
+- [x] C24 (G4) Lifecycle pre/post check container-list failures are surfaced/logged, and watchtower container rename failure is returned as a failed update instead of success.
+- [x] C25 (G5) Skipped and failed containers remain Skipped/Failed even when image IDs match or containers are marked for update; Fresh is only unchanged successful scans; Progress unknown IDs do not panic; existing tests encoding old misclassification are updated.
+- [x] C27 (G5) Filters handle empty names, digest image refs, nil/empty image semantics, and scope "none" descriptions safely; `FilterByNames` regex compilation behavior remains unchanged.
+- [x] C28 (G5) Secret-file loading returns errors for missing flags, unreadable files, scanner errors/overlong lines, and close failures without panic or truncated secrets.
+- [x] C29 (G5) Explicit false/empty Docker flags override truthy/non-empty environment values as intended, with flag/env precedence tests.
+- [x] C30 (G5) Legacy notifier removal is complete: old email/Slack/MSTeams/Gotify flags/env, TLS-skip options, legacy conversion code, `notify-upgrade`, and legacy docs/tests are removed with migration guidance; generic shoutrrr `--notification-url`, templates, levels, reporting, stdout, hostname, and delay settings still work with tests.
+- [x] C31 (G5) Template JSON errors propagate rather than becoming ordinary notification text, and generic notification templates/tests remain compatible after legacy removal.
+- [x] C32 (G6) Touched production packages contain no non-main fatal/exit/panic paths, bare assertions, or unchecked goroutine spawns; test mock helper formatting/JSON/assertion defects are fixed.
+- [x] C33 (G6) Final full verification passes: gofmt, `go fix -diff`, vet, golangci-lint, tidy diff, build, full tests, race/shuffle tests, goroutine-leak checks, and docs updated for all changed behavior; optional local `govulncheck` behavior is documented.
 
 ## Out of Scope
 
