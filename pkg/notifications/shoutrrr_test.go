@@ -314,6 +314,62 @@ func TestNotificationBatchAndClose(t *testing.T) {
 	})
 }
 
+func TestAddLogHook(t *testing.T) {
+	setup := func(t *testing.T) (*log.Logger, *shoutrrrTypeNotifier) {
+		t.Helper()
+		logger := log.StandardLogger()
+		originalHooks := logger.ReplaceHooks(make(log.LevelHooks))
+		t.Cleanup(func() {
+			logger.ReplaceHooks(originalHooks)
+		})
+
+		notifier, err := createNotifier([]string{}, log.DebugLevel, "", true, StaticData{}, false, 0)
+		require.NoError(t, err)
+		t.Cleanup(notifier.Close)
+		return logger, notifier
+	}
+
+	t.Run("registers hook once and starts worker", func(t *testing.T) {
+		logger, notifier := setup(t)
+		level := log.DebugLevel
+		hooksBefore := len(logger.Hooks[level])
+		notifier.AddLogHook()
+		require.Len(t, logger.Hooks[level], hooksBefore+1)
+		require.Contains(t, logger.Hooks[level], log.Hook(notifier))
+
+		notifier.mu.Lock()
+		started := notifier.workerStarted
+		receiving := notifier.receiving
+		done := notifier.done
+		notifier.mu.Unlock()
+		require.True(t, started)
+		require.True(t, receiving)
+		require.NotNil(t, done)
+	})
+
+	t.Run("ignores duplicate calls", func(t *testing.T) {
+		logger, notifier := setup(t)
+		level := log.DebugLevel
+		notifier.AddLogHook()
+		hooksAfterFirst := len(logger.Hooks[level])
+		notifier.AddLogHook()
+		require.Len(t, logger.Hooks[level], hooksAfterFirst)
+		require.Contains(t, logger.Hooks[level], log.Hook(notifier))
+	})
+}
+
+func TestEmptyTitleLeavesParamUnset(t *testing.T) {
+	notifier, err := createNotifier([]string{"logger://"}, log.DebugLevel, "", true, StaticData{
+		Host:  "test.host",
+		Title: "",
+	}, false, 0)
+	require.NoError(t, err)
+	t.Cleanup(notifier.Close)
+
+	_, found := notifier.params.Title()
+	require.False(t, found)
+}
+
 func TestJSONTemplateErrorsPropagate(t *testing.T) {
 	tpl, err := getShoutrrrTemplate("json.v1", false)
 	require.NoError(t, err)
