@@ -20,7 +20,6 @@ import (
 func Update(client container.Client, params types.UpdateParams) (types.Report, error) {
 	log.Debug("Checking containers for updated images")
 	progress := &session.Progress{}
-	staleCount := 0
 
 	if params.LifecycleHooks {
 		lifecycle.ExecutePreChecks(client, params)
@@ -59,10 +58,6 @@ func Update(client container.Client, params types.UpdateParams) (types.Report, e
 			progress.AddScanned(targetContainer, newestImage)
 		}
 		containers[i].SetStale(stale)
-
-		if stale {
-			staleCount++
-		}
 	}
 
 	containers, err = sorter.SortByDependencies(containers)
@@ -96,7 +91,7 @@ func Update(client container.Client, params types.UpdateParams) (types.Report, e
 }
 
 func performRollingRestart(containers []types.Container, client container.Client, params types.UpdateParams) map[types.ContainerID]error {
-	cleanupImageIDs := make(map[types.ImageID]bool, len(containers))
+	tracker := newCleanupTracker(client, params, len(containers))
 	failed := make(map[types.ContainerID]error, len(containers))
 
 	for _, container := range slices.Backward(containers) {
@@ -107,17 +102,14 @@ func performRollingRestart(containers []types.Container, client container.Client
 			} else {
 				if err := restartStaleContainer(container, client, params); err != nil {
 					failed[container.ID()] = err
-				} else if container.IsStale() {
-					// Only add (previously) stale containers' images to cleanup
-					cleanupImageIDs[container.ImageID()] = true
+				} else {
+					tracker.record(container)
 				}
 			}
 		}
 	}
 
-	if params.Cleanup {
-		cleanupImages(client, cleanupImageIDs)
-	}
+	tracker.cleanup()
 	return failed
 }
 
@@ -174,7 +166,7 @@ func stopStaleContainer(container types.Container, client container.Client, para
 }
 
 func restartContainersInSortedOrder(containers []types.Container, client container.Client, params types.UpdateParams, stoppedImages map[types.ImageID]bool) map[types.ContainerID]error {
-	cleanupImageIDs := make(map[types.ImageID]bool, len(containers))
+	tracker := newCleanupTracker(client, params, len(containers))
 	failed := make(map[types.ContainerID]error, len(containers))
 
 	for _, c := range containers {
@@ -184,18 +176,41 @@ func restartContainersInSortedOrder(containers []types.Container, client contain
 		if stoppedImages[c.SafeImageID()] {
 			if err := restartStaleContainer(c, client, params); err != nil {
 				failed[c.ID()] = err
-			} else if c.IsStale() {
-				// Only add (previously) stale containers' images to cleanup
-				cleanupImageIDs[c.ImageID()] = true
+			} else {
+				tracker.record(c)
 			}
 		}
 	}
 
-	if params.Cleanup {
-		cleanupImages(client, cleanupImageIDs)
-	}
-
+	tracker.cleanup()
 	return failed
+}
+
+type cleanupTracker struct {
+	client   container.Client
+	params   types.UpdateParams
+	imageIDs map[types.ImageID]bool
+}
+
+func newCleanupTracker(client container.Client, params types.UpdateParams, capacity int) *cleanupTracker {
+	return &cleanupTracker{
+		client:   client,
+		params:   params,
+		imageIDs: make(map[types.ImageID]bool, capacity),
+	}
+}
+
+func (tracker *cleanupTracker) record(c types.Container) {
+	if c.IsStale() {
+		// Only add (previously) stale containers' images to cleanup
+		tracker.imageIDs[c.ImageID()] = true
+	}
+}
+
+func (tracker *cleanupTracker) cleanup() {
+	if tracker.params.Cleanup {
+		cleanupImages(tracker.client, tracker.imageIDs)
+	}
 }
 
 func cleanupImages(client container.Client, imageIDs map[types.ImageID]bool) {

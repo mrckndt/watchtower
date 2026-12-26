@@ -7,7 +7,6 @@ import (
 
 	shoutrrrSmtp "github.com/containrrr/shoutrrr/pkg/services/smtp"
 	t "github.com/mrckndt/watchtower/pkg/types"
-	log "github.com/sirupsen/logrus"
 )
 
 const (
@@ -19,7 +18,6 @@ type emailTypeNotifier struct {
 	Server, User, Password string
 	Port                   int
 	tlsSkipVerify          bool
-	entries                []*log.Entry
 	delay                  time.Duration
 }
 
@@ -36,7 +34,6 @@ func newEmailNotifier(c *cobra.Command) t.ConvertibleNotifier {
 	delay, _ := flags.GetInt("notification-email-delay")
 
 	n := &emailTypeNotifier{
-		entries:       []*log.Entry{},
 		From:          from,
 		To:            to,
 		Server:        server,

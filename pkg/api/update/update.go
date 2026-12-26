@@ -43,17 +43,24 @@ func (handle *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 		images = append(images, strings.Split(image, ",")...)
 	}
 
-	if len(images) > 0 {
-		chanValue := <-handle.lock
-		defer func() { handle.lock <- chanValue }()
-		handle.fn(images)
-	} else {
-		select {
-		case chanValue := <-handle.lock:
-			defer func() { handle.lock <- chanValue }()
-			handle.fn(images)
-		default:
-			log.Debug("Skipped. Another update already running.")
-		}
+	chanValue, acquired := handle.acquireLock(len(images) > 0)
+	if !acquired {
+		log.Debug("Skipped. Another update already running.")
+		return
+	}
+	defer func() { handle.lock <- chanValue }()
+	handle.fn(images)
+}
+
+func (handle *Handler) acquireLock(blocking bool) (bool, bool) {
+	if blocking {
+		value := <-handle.lock
+		return value, true
+	}
+	select {
+	case value := <-handle.lock:
+		return value, true
+	default:
+		return false, false
 	}
 }

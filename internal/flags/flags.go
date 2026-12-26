@@ -488,11 +488,7 @@ func setEnvOptStr(env string, opt string) error {
 	if opt == "" || opt == os.Getenv(env) {
 		return nil
 	}
-	err := os.Setenv(env, opt)
-	if err != nil {
-		return err
-	}
-	return nil
+	return os.Setenv(env, opt)
 }
 
 func setEnvOptBool(env string, opt bool) error {

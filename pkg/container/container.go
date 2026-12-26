@@ -227,17 +227,7 @@ func (c Container) IsWatchtower() bool {
 // to run indefinitely. Users should be cautious with the 0 option, as that
 // could result in watchtower waiting forever.
 func (c Container) PreUpdateTimeout() int {
-	var minutes int
-	var err error
-
-	val := c.getLabelValueOrEmpty(preUpdateTimeoutLabel)
-
-	minutes, err = strconv.Atoi(val)
-	if err != nil || val == "" {
-		return 1
-	}
-
-	return minutes
+	return c.updateTimeout(preUpdateTimeoutLabel)
 }
 
 // PostUpdateTimeout checks whether a container has a specific timeout set
@@ -246,16 +236,15 @@ func (c Container) PreUpdateTimeout() int {
 // to run indefinitely. Users should be cautious with the 0 option, as that
 // could result in watchtower waiting forever.
 func (c Container) PostUpdateTimeout() int {
-	var minutes int
-	var err error
+	return c.updateTimeout(postUpdateTimeoutLabel)
+}
 
-	val := c.getLabelValueOrEmpty(postUpdateTimeoutLabel)
-
-	minutes, err = strconv.Atoi(val)
+func (c Container) updateTimeout(label string) int {
+	val := c.getLabelValueOrEmpty(label)
+	minutes, err := strconv.Atoi(val)
 	if err != nil || val == "" {
 		return 1
 	}
-
 	return minutes
 }
 

@@ -26,8 +26,6 @@ func CompareDigest(container types.Container, registryAuth string) (bool, error)
 		return false, errors.New("container image info missing")
 	}
 
-	var digest string
-
 	registryAuth = TransformAuth(registryAuth)
 	token, err := auth.GetToken(container, registryAuth)
 	if err != nil {
@@ -39,7 +37,8 @@ func CompareDigest(container types.Container, registryAuth string) (bool, error)
 		return false, err
 	}
 
-	if digest, err = GetDigest(digestURL, token); err != nil {
+	digest, err := GetDigest(digestURL, token)
+	if err != nil {
 		return false, err
 	}
 

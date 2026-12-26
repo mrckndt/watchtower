@@ -198,11 +198,8 @@ func respondWithFilteredContainers(filterValues client.Filters) http.HandlerFunc
 	var containers []dockerContainer.Summary
 	O.ExpectWithOffset(2, json.Unmarshal(containersJSON, &containers)).To(O.Succeed())
 	for _, v := range containers {
-		for key := range filterValues["status"] {
-			if string(v.State) == key {
-				filteredContainers = append(filteredContainers, v)
-				break
-			}
+		if filterValues["status"][string(v.State)] {
+			filteredContainers = append(filteredContainers, v)
 		}
 	}
 

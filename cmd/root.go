@@ -168,7 +168,6 @@ func Run(c *cobra.Command, names []string) {
 		runUpdatesWithNotifications(filter)
 		notifier.Close()
 		os.Exit(0)
-		return
 	}
 
 	if err := actions.CheckForMultipleWatchtowerInstances(client, cleanup, scope); err != nil {
