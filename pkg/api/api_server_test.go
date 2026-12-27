@@ -87,6 +87,67 @@ func TestAPIServerHardeningAndGracefulShutdown(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestAPIShutdownWaitsForActiveHandler(t *testing.T) {
+	api := New("token")
+	api.listenAddr = "127.0.0.1:0"
+	started := make(chan struct{})
+	release := make(chan struct{})
+	api.RegisterFunc("/block", func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-release
+		w.WriteHeader(http.StatusOK)
+	})
+	require.NoError(t, api.Start(false))
+
+	url := "http://" + api.listener.Addr().String() + "/block"
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer token")
+	responseCh := make(chan *http.Response, 1)
+	requestErrCh := make(chan error, 1)
+	go func() {
+		resp, doErr := http.DefaultClient.Do(req)
+		if doErr != nil {
+			requestErrCh <- doErr
+			return
+		}
+		responseCh <- resp
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("handler did not start")
+	}
+
+	shutdownDone := make(chan error, 1)
+	go func() {
+		shutdownDone <- api.Shutdown(context.Background())
+	}()
+	select {
+	case err := <-shutdownDone:
+		close(release)
+		t.Fatalf("shutdown returned while handler was active: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(release)
+	select {
+	case err := <-shutdownDone:
+		require.NoError(t, err)
+	case <-time.After(time.Second):
+		t.Fatal("shutdown did not finish after handler completed")
+	}
+	select {
+	case resp := <-responseCh:
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.NoError(t, resp.Body.Close())
+	case err := <-requestErrCh:
+		require.NoError(t, err)
+	case <-time.After(time.Second):
+		t.Fatal("request did not complete")
+	}
+}
+
 func TestAPIShutdownWithoutStartIsSafe(t *testing.T) {
 	api := New("token")
 	require.NoError(t, api.Shutdown(context.Background()))

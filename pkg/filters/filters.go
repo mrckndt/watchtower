@@ -134,6 +134,9 @@ func FilterByImage(images []string, baseFilter t.Filter) t.Filter {
 }
 
 func imageRepoName(image string) string {
+	if strings.HasPrefix(image, "sha256:") || strings.HasPrefix(image, "sha512:") {
+		return image
+	}
 	if at := strings.IndexByte(image, '@'); at >= 0 {
 		image = image[:at]
 	}

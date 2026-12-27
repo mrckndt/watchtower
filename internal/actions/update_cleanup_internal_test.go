@@ -19,5 +19,5 @@ func TestCleanupTrackerRecordHandlesMissingImageInfo(t *testing.T) {
 	require.NotPanics(t, func() {
 		tracker.record(withMissingImageInfo)
 	})
-	require.True(t, tracker.imageIDs[""])
+	require.Empty(t, tracker.imageIDs)
 }

@@ -2,7 +2,6 @@ package container
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -140,7 +139,7 @@ func TestStopContainerHandlesZeroTimeoutAndRemovalErrors(t *testing.T) {
 		}))
 		defer server.Close()
 		client := newStopDockerClient(t, server)
-		require.NoError(t, client.StopContainer(container, 50*time.Millisecond))
+		require.NoError(t, client.StopContainer(container, 1200*time.Millisecond))
 		require.GreaterOrEqual(t, inspectCalls.Load(), int32(3))
 	})
 
@@ -169,7 +168,7 @@ func TestStopContainerHandlesZeroTimeoutAndRemovalErrors(t *testing.T) {
 		}))
 		defer server.Close()
 		client := newStopDockerClient(t, server)
-		require.NoError(t, client.StopContainer(container, 50*time.Millisecond))
+		require.NoError(t, client.StopContainer(container, 1200*time.Millisecond))
 		require.GreaterOrEqual(t, inspectCalls.Load(), int32(3))
 	})
 
@@ -233,6 +232,51 @@ func TestStopContainerHandlesZeroTimeoutAndRemovalErrors(t *testing.T) {
 		client := newStopDockerClient(t, server)
 		err := client.StopContainer(container, 10*time.Millisecond)
 		require.Error(t, err)
-		require.False(t, errors.Is(err, errStopTimeout))
+		require.ErrorIs(t, err, errStopTimeout)
+		require.Contains(t, err.Error(), "could not be removed")
+		require.Contains(t, err.Error(), "daemon error")
 	})
+}
+
+func TestWaitForContainerStoppedReturnsNonRetryableInspectErrorImmediately(t *testing.T) {
+	container := MockContainer(WithContainerState(dockerContainer.State{Running: true}))
+	cid := container.ContainerInfo().ID
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/containers/"+cid+"/json") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": "unauthorized"})
+			return
+		}
+		http.Error(w, "unexpected request", http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	client := newStopDockerClient(t, server)
+	start := time.Now()
+	err := client.waitForContainerStopped(container, 2*time.Second)
+	elapsed := time.Since(start)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, errStopTimeout)
+	require.Less(t, elapsed, 500*time.Millisecond)
+}
+
+func TestWaitForContainerStoppedBoundsInspectCallsByTimeout(t *testing.T) {
+	container := MockContainer(WithContainerState(dockerContainer.State{Running: true}))
+	cid := container.ContainerInfo().ID
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/containers/"+cid+"/json") {
+			<-r.Context().Done()
+			return
+		}
+		http.Error(w, "unexpected request", http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	client := newStopDockerClient(t, server)
+	start := time.Now()
+	err := client.waitForContainerStopped(container, 50*time.Millisecond)
+	elapsed := time.Since(start)
+	require.ErrorIs(t, err, errStopTimeout)
+	require.Less(t, elapsed, 500*time.Millisecond)
 }

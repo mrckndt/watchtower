@@ -269,7 +269,7 @@ func (client dockerClient) StopContainer(c t.Container, timeout time.Duration) e
 
 	if err := client.waitForContainerRemoval(c, timeout); err != nil {
 		if errors.Is(err, errStopTimeout) {
-			return fmt.Errorf("container %s (%s) could not be removed", c.Name(), shortID)
+			return fmt.Errorf("container %s (%s) could not be removed: %w", c.Name(), shortID, err)
 		}
 		return err
 	}
@@ -709,42 +709,74 @@ func (client dockerClient) waitForContainerRemoval(c t.Container, waitTime time.
 }
 
 func (client dockerClient) waitForContainerState(c t.Container, waitTime time.Duration, detectStopped bool) error {
-	var deadline time.Time
-	if waitTime > 0 {
-		deadline = time.Now().Add(waitTime)
+	if waitTime <= 0 {
+		done, err := client.inspectContainerState(c, detectStopped, dockerControlTimeout)
+		if err != nil {
+			return err
+		}
+		if done {
+			return nil
+		}
+		return errStopTimeout
 	}
+
+	deadline := time.Now().Add(waitTime)
 	var lastErr error
 	for {
-		ctx, cancel := withControlTimeout(context.Background())
-		result, inspectErr := client.api.ContainerInspect(ctx, string(c.ID()), sdkClient.ContainerInspectOptions{})
-		cancel()
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return stopWaitTimeoutError(lastErr)
+		}
+		done, inspectErr := client.inspectContainerState(c, detectStopped, min(dockerControlTimeout, remaining))
+		if done {
+			return nil
+		}
 		if inspectErr != nil {
-			if cerrdefs.IsNotFound(inspectErr) {
-				return nil
+			if !retryableInspectError(inspectErr) {
+				return inspectErr
 			}
 			lastErr = inspectErr
 		} else {
 			lastErr = nil
-			if detectStopped && (result.Container.State == nil || !result.Container.State.Running) {
-				return nil
-			}
 		}
-		if waitTime <= 0 {
-			if lastErr != nil {
-				return lastErr
-			}
-			return errStopTimeout
-		}
-		remaining := time.Until(deadline)
+		remaining = time.Until(deadline)
 		if remaining <= 0 {
-			if lastErr != nil {
-				return lastErr
-			}
-			return errStopTimeout
+			return stopWaitTimeoutError(lastErr)
 		}
 		timer := time.NewTimer(min(remaining, time.Second))
 		<-timer.C
 	}
+}
+
+func (client dockerClient) inspectContainerState(c t.Container, detectStopped bool, timeout time.Duration) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	result, err := client.api.ContainerInspect(ctx, string(c.ID()), sdkClient.ContainerInspectOptions{})
+	if err != nil {
+		if cerrdefs.IsNotFound(err) {
+			return true, nil
+		}
+		return false, err
+	}
+	if detectStopped && (result.Container.State == nil || !result.Container.State.Running) {
+		return true, nil
+	}
+	return false, nil
+}
+
+func retryableInspectError(err error) bool {
+	if cerrdefs.IsInvalidArgument(err) || cerrdefs.IsUnauthorized(err) ||
+		cerrdefs.IsPermissionDenied(err) || cerrdefs.IsNotImplemented(err) {
+		return false
+	}
+	return true
+}
+
+func stopWaitTimeoutError(lastErr error) error {
+	if lastErr == nil {
+		return errStopTimeout
+	}
+	return errors.Join(errStopTimeout, lastErr)
 }
 
 func (client dockerClient) Ping(ctx context.Context) error {

@@ -248,6 +248,15 @@ func TestFilterByImage(t *testing.T) {
 	container.AssertExpectations(t)
 }
 
+func TestFilterByImageBareDigestDoesNotCollide(t *testing.T) {
+	container := new(mocks.FilterableContainer)
+	container.On("ImageName").Return("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+
+	assert.True(t, FilterByImage([]string{"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, NoFilter)(container))
+	assert.False(t, FilterByImage([]string{"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, NoFilter)(container))
+	container.AssertExpectations(t)
+}
+
 func TestFilterByImageEmptySlice(t *testing.T) {
 	filter := FilterByImage([]string{}, NoFilter)
 	assert.NotNil(t, filter)

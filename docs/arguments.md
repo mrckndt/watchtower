@@ -278,9 +278,10 @@ Environment Variable: WATCHTOWER_LABEL_TAKE_PRECEDENCE
 ```
 
 ## Without restarting containers
-Do not stop, remove, or recreate containers. Watchtower still scans containers and reports stale images as
-`Stale`, but performs no container replacement or cleanup image removal. This option is useful when container
-lifecycle is managed by an external system such as systemd.
+Do not stop, remove, or recreate containers. Watchtower still scans containers (including image pulls unless
+`--no-pull` applies) and reports stale images as `Stale`, but performs no container replacement or cleanup image
+removal. Lifecycle pre-check and post-check hooks still run when lifecycle hooks are enabled. This option is useful
+when container lifecycle is managed by an external system such as systemd.
 ```text
             Argument: --no-restart
 Environment Variable: WATCHTOWER_NO_RESTART

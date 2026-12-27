@@ -51,7 +51,9 @@ the `docker run` command line:
     ```
 
 ### Timeouts
-The default timeout for lifecycle commands is 60 seconds. The timeout bounds how long Watchtower waits for the command and reads its output. When the timeout expires, Watchtower stops waiting, closes the exec stream, logs the timeout, and continues the update loop. Closing the stream does not terminate a process that is still running inside the container.
+The default timeout for lifecycle commands is 60 seconds. The timeout bounds how long Watchtower waits for the command and reads its output. When the timeout expires, Watchtower stops waiting, closes the exec stream, logs the timeout, and continues processing. Closing the stream does not terminate a process that is still running inside the container.
+
+A `pre-update` timeout or failure skips the update for that container and leaves the old container running; a `post-update` timeout logs an error after the container has already been restarted.
 
 #### Pre- or Post-update timeouts
 
@@ -63,6 +65,4 @@ If the label value is explicitly set to `0` (or a negative value), the timeout w
 
 ### Execution failure
 
-The failure of a command to execute, identified by an exit code different than
-0 or 75 (EX_TEMPFAIL), will not prevent watchtower from updating the container. Only an error
-log statement containing the exit code will be reported.
+A non-zero exit code or timeout from a `pre-update` command (including exit code 75, EX_TEMPFAIL) skips updating that container and reports the update as failed. Failures from `pre-check`, `post-check`, or `post-update` commands are logged and do not roll back an update that already ran.

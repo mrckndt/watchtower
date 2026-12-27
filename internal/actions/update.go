@@ -208,7 +208,9 @@ func newCleanupTracker(client container.Client, params types.UpdateParams, capac
 func (tracker *cleanupTracker) record(c types.Container) {
 	if c.IsStale() {
 		// Only add (previously) stale containers' images to cleanup
-		tracker.imageIDs[c.SafeImageID()] = true
+		if imageID := c.SafeImageID(); imageID != "" {
+			tracker.imageIDs[imageID] = true
+		}
 	}
 }
 
