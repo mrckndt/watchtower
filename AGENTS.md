@@ -46,3 +46,4 @@ Things agents get wrong here. Follow these strictly:
 - Use patch releases (`v0.2.x`) for fixes and small compatible changes, minor releases (`v0.3.0`, ...) for larger or breaking changes while pre-1.0, and `v1.0.0` for the first stable API baseline.
 - The Go version string lives in `internal/meta/meta.go` (`Version`) and is injected at build time from the `WATCHTOWER_VERSION` build arg (`github.ref_name` in the image workflow); there is no checked-in version file to edit.
 - Pushing `main` publishes `latest` and `sha-<commit>` images. Pushing a `v*` tag publishes the matching versioned image tag (`v0.2.1` -> `0.2.1`) and must not move `latest`. Give each tag a descriptive message.
+- Do not create or push new version tags unless explicitly asked.
