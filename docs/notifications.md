@@ -181,7 +181,7 @@ Example using a custom report template that always sends a session report after 
 
 ## Legacy notification removal
 
-The legacy notification notifier implementations and their service-specific flags, environment variables, TLS-skip options, and `notify-upgrade` command have been removed. Watchtower now fails fast with migration guidance when legacy notification environment variables or flags are used.
+The legacy notification notifier implementations and their service-specific flags, environment variables, TLS-skip options, and `notify-upgrade` command have been removed. Watchtower now fails fast with migration guidance when legacy notification environment variables, flags, or the `notify-upgrade` command are used.
 
 Generic shoutrrr notifications remain available through `--notification-url` (`WATCHTOWER_NOTIFICATION_URL`). If you used a legacy notifier, configure the equivalent shoutrrr URL instead, for example:
 

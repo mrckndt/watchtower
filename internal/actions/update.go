@@ -67,13 +67,14 @@ func Update(client container.Client, params types.UpdateParams) (types.Report, e
 		return nil, err
 	}
 
-	UpdateImplicitRestart(containers)
-
 	var containersToUpdate []types.Container
-	for _, c := range containers {
-		if c.ToRestart() && !c.IsMonitorOnly(params) {
-			containersToUpdate = append(containersToUpdate, c)
-			progress.MarkForUpdate(c.ID())
+	if !params.NoRestart {
+		UpdateImplicitRestart(containers)
+		for _, c := range containers {
+			if c.ToRestart() && !c.IsMonitorOnly(params) {
+				containersToUpdate = append(containersToUpdate, c)
+				progress.MarkForUpdate(c.ID())
+			}
 		}
 	}
 
@@ -207,7 +208,7 @@ func newCleanupTracker(client container.Client, params types.UpdateParams, capac
 func (tracker *cleanupTracker) record(c types.Container) {
 	if c.IsStale() {
 		// Only add (previously) stale containers' images to cleanup
-		tracker.imageIDs[c.ImageID()] = true
+		tracker.imageIDs[c.SafeImageID()] = true
 	}
 }
 

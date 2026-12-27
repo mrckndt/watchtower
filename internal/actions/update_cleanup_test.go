@@ -8,6 +8,7 @@ import (
 	dockerContainer "github.com/moby/moby/api/types/container"
 	"github.com/mrckndt/watchtower/internal/actions"
 	"github.com/mrckndt/watchtower/internal/actions/mocks"
+	"github.com/mrckndt/watchtower/pkg/container"
 	tp "github.com/mrckndt/watchtower/pkg/types"
 	"github.com/stretchr/testify/require"
 )
@@ -124,6 +125,55 @@ func TestUpdatePreservesCleanupOrdering(t *testing.T) {
 			"remove:image-a:latest",
 		}, client.actions)
 	})
+}
+
+func TestUpdateNoRestartDoesNotModifyContainers(t *testing.T) {
+	containers := []tp.Container{
+		mocks.CreateMockContainer("a-id", "a", "image-a:latest", time.Now()),
+	}
+	client := newRecordingClient(containers, nil)
+
+	report, err := actions.Update(client, tp.UpdateParams{NoRestart: true, Cleanup: true})
+	require.NoError(t, err)
+	require.Empty(t, client.actions)
+	require.Empty(t, report.Updated())
+	require.Empty(t, report.Failed())
+	require.Empty(t, report.Skipped())
+	require.Len(t, report.Stale(), 1)
+}
+
+func TestCleanupExcessWatchtowersHandlesMissingImageInfo(t *testing.T) {
+	oldWatchtower := mocks.CreateMockContainerWithConfig(
+		"wt-old",
+		"/wt-old",
+		"watchtower:latest",
+		true,
+		false,
+		time.Now().Add(-time.Minute),
+		&dockerContainer.Config{
+			Image:  "watchtower:latest",
+			Labels: map[string]string{"com.centurylinklabs.watchtower": "true"},
+		},
+	)
+	newWatchtower := mocks.CreateMockContainerWithConfig(
+		"wt-new",
+		"/wt-new",
+		"watchtower:latest",
+		true,
+		false,
+		time.Now(),
+		&dockerContainer.Config{
+			Image:  "watchtower:latest",
+			Labels: map[string]string{"com.centurylinklabs.watchtower": "true"},
+		},
+	)
+	oldWithoutImage := container.NewContainer(oldWatchtower.ContainerInfo(), nil)
+	client := newRecordingClient([]tp.Container{oldWithoutImage, newWatchtower}, nil)
+
+	require.NotPanics(t, func() {
+		require.NoError(t, actions.CheckForMultipleWatchtowerInstances(client, true, ""))
+	})
+	require.Equal(t, []string{"stop:/wt-old"}, client.actions)
 }
 
 func TestRenameFailureMarksWatchtowerFailed(t *testing.T) {

@@ -229,18 +229,27 @@ func (client dockerClient) StopContainer(c t.Container, timeout time.Duration) e
 		}
 	}
 
+	autoRemove := false
+	if info := c.ContainerInfo(); info != nil && info.HostConfig != nil {
+		autoRemove = info.HostConfig.AutoRemove
+	}
+
 	if err := client.waitForContainerStopped(c, timeout); err != nil {
 		if errors.Is(err, errStopTimeout) {
 			log.WithError(err).Debugf("Container %s did not report a stopped state before removal", shortID)
+			if autoRemove {
+				killCtx, cancel := withControlTimeout(context.Background())
+				_, killErr := client.api.ContainerKill(killCtx, idStr, sdkClient.ContainerKillOptions{Signal: "SIGKILL"})
+				cancel()
+				if killErr != nil && !cerrdefs.IsNotFound(killErr) {
+					log.WithError(killErr).Debugf("Failed to force stop AutoRemove container %s", shortID)
+				}
+			}
 		} else {
 			return err
 		}
 	}
 
-	autoRemove := false
-	if info := c.ContainerInfo(); info != nil && info.HostConfig != nil {
-		autoRemove = info.HostConfig.AutoRemove
-	}
 	if autoRemove {
 		log.Debugf("AutoRemove container %s, skipping ContainerRemove call.", shortID)
 	} else {
@@ -320,11 +329,11 @@ func (client dockerClient) GetNetworkConfig(c t.Container) *network.NetworkingCo
 }
 
 func (client dockerClient) StartContainer(c t.Container) (t.ContainerID, error) {
-	ctx, cancel := withControlTimeout(context.Background())
-	defer cancel()
-
-	if _, err := client.api.Ping(ctx, sdkClient.PingOptions{NegotiateAPIVersion: true}); err != nil {
-		return "", fmt.Errorf("negotiate Docker API version: %w", err)
+	pingCtx, cancelPing := withControlTimeout(context.Background())
+	_, pingErr := client.api.Ping(pingCtx, sdkClient.PingOptions{NegotiateAPIVersion: true})
+	cancelPing()
+	if pingErr != nil {
+		return "", fmt.Errorf("negotiate Docker API version: %w", pingErr)
 	}
 
 	config := c.GetCreateConfig()
@@ -351,31 +360,39 @@ func (client dockerClient) StartContainer(c t.Container) (t.ContainerID, error) 
 
 	log.Infof("Creating %s", name)
 
-	createdContainer, err := client.api.ContainerCreate(ctx, sdkClient.ContainerCreateOptions{
+	createCtx, cancelCreate := withControlTimeout(context.Background())
+	createdContainer, createErr := client.api.ContainerCreate(createCtx, sdkClient.ContainerCreateOptions{
 		Config:           config,
 		HostConfig:       hostConfig,
 		NetworkingConfig: createNetworkConfig,
 		Name:             name,
 	})
-	if err != nil {
-		return "", err
+	cancelCreate()
+	if createErr != nil {
+		return "", createErr
 	}
 
 	if legacyNetworkFlow && !hostConfig.NetworkMode.IsHost() {
 		for k := range createNetworkConfig.EndpointsConfig {
-			if _, err := client.api.NetworkDisconnect(ctx, k, sdkClient.NetworkDisconnectOptions{
+			disconnectCtx, cancelDisconnect := withControlTimeout(context.Background())
+			_, err := client.api.NetworkDisconnect(disconnectCtx, k, sdkClient.NetworkDisconnectOptions{
 				Container: createdContainer.ID,
 				Force:     true,
-			}); err != nil {
+			})
+			cancelDisconnect()
+			if err != nil {
 				return t.ContainerID(createdContainer.ID), err
 			}
 		}
 
 		for k, v := range networkConfig.EndpointsConfig {
-			if _, err := client.api.NetworkConnect(ctx, k, sdkClient.NetworkConnectOptions{
+			connectCtx, cancelConnect := withControlTimeout(context.Background())
+			_, err := client.api.NetworkConnect(connectCtx, k, sdkClient.NetworkConnectOptions{
 				Container:      createdContainer.ID,
 				EndpointConfig: v,
-			}); err != nil {
+			})
+			cancelConnect()
+			if err != nil {
 				return t.ContainerID(createdContainer.ID), err
 			}
 		}
@@ -386,7 +403,9 @@ func (client dockerClient) StartContainer(c t.Container) (t.ContainerID, error) 
 		return createdContainerID, nil
 	}
 
-	return createdContainerID, client.doStartContainer(ctx, c, createdContainer.ID)
+	startCtx, cancelStart := withControlTimeout(context.Background())
+	defer cancelStart()
+	return createdContainerID, client.doStartContainer(startCtx, c, createdContainer.ID)
 }
 
 func (client dockerClient) doStartContainer(ctx context.Context, c t.Container, creationID string) error {
@@ -690,32 +709,41 @@ func (client dockerClient) waitForContainerRemoval(c t.Container, waitTime time.
 }
 
 func (client dockerClient) waitForContainerState(c t.Container, waitTime time.Duration, detectStopped bool) error {
-	deadline := time.Now().Add(waitTime)
+	var deadline time.Time
+	if waitTime > 0 {
+		deadline = time.Now().Add(waitTime)
+	}
+	var lastErr error
 	for {
 		ctx, cancel := withControlTimeout(context.Background())
-		result, err := client.api.ContainerInspect(ctx, string(c.ID()), sdkClient.ContainerInspectOptions{})
+		result, inspectErr := client.api.ContainerInspect(ctx, string(c.ID()), sdkClient.ContainerInspectOptions{})
 		cancel()
-		if err != nil {
-			if cerrdefs.IsNotFound(err) {
+		if inspectErr != nil {
+			if cerrdefs.IsNotFound(inspectErr) {
 				return nil
 			}
-			return err
-		}
-		if detectStopped && (result.Container.State == nil || !result.Container.State.Running) {
-			return nil
+			lastErr = inspectErr
+		} else {
+			lastErr = nil
+			if detectStopped && (result.Container.State == nil || !result.Container.State.Running) {
+				return nil
+			}
 		}
 		if waitTime <= 0 {
+			if lastErr != nil {
+				return lastErr
+			}
 			return errStopTimeout
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
+			if lastErr != nil {
+				return lastErr
+			}
 			return errStopTimeout
 		}
 		timer := time.NewTimer(min(remaining, time.Second))
 		<-timer.C
-		if !time.Now().Before(deadline) {
-			return errStopTimeout
-		}
 	}
 }
 

@@ -113,12 +113,19 @@ func FilterByScope(scope string, baseFilter t.Filter) t.Filter {
 
 // FilterByImage returns all containers that have a specific image
 func FilterByImage(images []string, baseFilter t.Filter) t.Filter {
-	if len(images) == 0 {
+	normalized := make([]string, 0, len(images))
+	for _, image := range images {
+		name := imageRepoName(image)
+		if name != "" {
+			normalized = append(normalized, name)
+		}
+	}
+	if len(normalized) == 0 {
 		return baseFilter
 	}
 
 	return func(c t.FilterableContainer) bool {
-		if slices.Contains(images, imageRepoName(c.ImageName())) {
+		if slices.Contains(normalized, imageRepoName(c.ImageName())) {
 			return baseFilter(c)
 		}
 

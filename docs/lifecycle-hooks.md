@@ -51,16 +51,15 @@ the `docker run` command line:
     ```
 
 ### Timeouts
-The timeout for all lifecycle commands is 60 seconds. The timeout covers both command execution and reading its output; after that, a timeout will occur, forcing Watchtower to continue the update loop.
+The default timeout for lifecycle commands is 60 seconds. The timeout bounds how long Watchtower waits for the command and reads its output. When the timeout expires, Watchtower stops waiting, closes the exec stream, logs the timeout, and continues the update loop. Closing the stream does not terminate a process that is still running inside the container.
 
 #### Pre- or Post-update timeouts
 
-For the `pre-update` or `post-update` lifecycle command, it is possible to override this timeout to
-allow the script to finish before forcefully killing it. This is done by adding the
-label `com.centurylinklabs.watchtower.lifecycle.pre-update-timeout` or post-update-timeout respectively followed by
-the timeout expressed in minutes.
+For the `pre-update` or `post-update` lifecycle command, it is possible to override this timeout
+with the label `com.centurylinklabs.watchtower.lifecycle.pre-update-timeout` or
+`com.centurylinklabs.watchtower.lifecycle.post-update-timeout` respectively, followed by the timeout expressed in minutes.
 
-If the label value is explicitly set to `0`, the timeout will be disabled.  
+If the label value is explicitly set to `0` (or a negative value), the timeout will be disabled and Watchtower can wait indefinitely for the command. Use `0` with caution.
 
 ### Execution failure
 

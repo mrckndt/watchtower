@@ -75,6 +75,15 @@ func TestGetCreateHostConfigGuardsNilConfig(t *testing.T) {
 	})
 }
 
+func TestImageIDGuardsNilImageInfo(t *testing.T) {
+	c := MockContainer()
+	c.imageInfo = nil
+	require.NotPanics(t, func() {
+		require.Empty(t, c.ImageID())
+		require.Empty(t, c.SafeImageID())
+	})
+}
+
 func TestStopSignalFallback(t *testing.T) {
 	t.Run("label takes precedence", func(t *testing.T) {
 		c := MockContainer(WithLabels(map[string]string{

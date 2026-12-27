@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -36,7 +37,6 @@ const (
 	dockerReadinessInitialBackoff = 100 * time.Millisecond
 	dockerReadinessMaxBackoff     = time.Second
 	apiReadinessTimeout           = 10 * time.Second
-	apiShutdownTimeout            = 30 * time.Second
 )
 
 type apiServer interface {
@@ -111,7 +111,7 @@ func newRootCommand(deps commandDeps) *cobra.Command {
 	`,
 		RunE:          app.run,
 		PreRunE:       app.preRun,
-		Args:          cobra.ArbitraryArgs,
+		Args:          validatePositionalArgs,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
@@ -119,6 +119,13 @@ func newRootCommand(deps commandDeps) *cobra.Command {
 		return addLegacyNotificationGuidance(err)
 	})
 	return cmd
+}
+
+func validatePositionalArgs(_ *cobra.Command, args []string) error {
+	if slices.Contains(args, "notify-upgrade") {
+		return fmt.Errorf("the notify-upgrade command has been removed; %s", flags.LegacyNotificationGuidance())
+	}
+	return nil
 }
 
 func init() {
@@ -359,7 +366,10 @@ func (app *application) run(cmd *cobra.Command, names []string) (runErr error) {
 	}
 
 	if app.healthCheck {
-		return app.runHealthCheck(ctx)
+		if err := app.runHealthCheck(ctx); err != nil {
+			return cleanSignalCancellation(ctx, err)
+		}
+		return nil
 	}
 
 	if app.rollingRestart && app.monitorOnly {
@@ -367,7 +377,7 @@ func (app *application) run(cmd *cobra.Command, names []string) (runErr error) {
 	}
 
 	if err := awaitDockerClient(ctx, app.client); err != nil {
-		return err
+		return cleanSignalCancellation(ctx, err)
 	}
 
 	filter, filterDesc := filters.BuildFilter(names, app.disableContainers, app.enableLabel, app.scope)
@@ -468,13 +478,14 @@ func (app *application) run(cmd *cobra.Command, names []string) (runErr error) {
 		<-stopCtx.Done()
 	}
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), apiShutdownTimeout)
-	if err := httpAPI.Shutdown(shutdownCtx); err != nil {
+	// Stop accepting new API requests and drain an active HTTP-triggered update
+	// without imposing a fixed shutdown deadline that would turn a clean signal
+	// into a failed exit.
+	if err := httpAPI.Shutdown(context.Background()); err != nil {
 		if waitErr == nil {
 			waitErr = fmt.Errorf("failed to shut down API: %w", err)
 		}
 	}
-	cancel()
 
 	// Wait for any active update to finish.
 	<-updateLock
@@ -507,6 +518,14 @@ func (app *application) runScheduledUpdate(filter t.Filter, lock chan bool, sche
 	if len(entries) > 0 && !entries[0].Next.IsZero() {
 		log.Debug("Scheduled next run: " + entries[0].Next.String())
 	}
+}
+
+func cleanSignalCancellation(ctx context.Context, err error) error {
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+		log.Info("Shutdown signal received")
+		return nil
+	}
+	return err
 }
 
 func awaitDockerClient(ctx context.Context, client container.Client) error {
@@ -657,7 +676,7 @@ func (app *application) writeStartupMessage(sched time.Time, filtering string) e
 		startupLog.Info("Periodic runs are not enabled.")
 	}
 
-	if app.enableUpdateAPI {
+	if app.enableUpdateAPI || app.enableMetricsAPI {
 		startupLog.Info("The HTTP API is enabled at :8080.")
 	}
 

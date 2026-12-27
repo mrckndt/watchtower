@@ -115,6 +115,100 @@ func TestStopContainerHandlesZeroTimeoutAndRemovalErrors(t *testing.T) {
 		require.NoError(t, client.StopContainer(container, 0))
 	})
 
+	t.Run("retries transient inspect error during stop wait", func(t *testing.T) {
+		container := MockContainer(WithContainerState(dockerContainer.State{Running: true}))
+		cid := container.ContainerInfo().ID
+		var inspectCalls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/containers/"+cid+"/kill"):
+				w.WriteHeader(http.StatusNoContent)
+			case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/containers/"+cid+"/json"):
+				switch inspectCalls.Add(1) {
+				case 1:
+					http.Error(w, "transient daemon error", http.StatusInternalServerError)
+				case 2:
+					writeContainerInspect(t, w, WithContainerState(dockerContainer.State{Running: false}), cid)
+				default:
+					writeContainerNotFound(w)
+				}
+			case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/containers/"+cid):
+				w.WriteHeader(http.StatusNoContent)
+			default:
+				http.Error(w, "unexpected request", http.StatusNotFound)
+			}
+		}))
+		defer server.Close()
+		client := newStopDockerClient(t, server)
+		require.NoError(t, client.StopContainer(container, 50*time.Millisecond))
+		require.GreaterOrEqual(t, inspectCalls.Load(), int32(3))
+	})
+
+	t.Run("retries transient inspect error during removal wait", func(t *testing.T) {
+		container := MockContainer(WithContainerState(dockerContainer.State{Running: true}))
+		cid := container.ContainerInfo().ID
+		var inspectCalls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/containers/"+cid+"/kill"):
+				w.WriteHeader(http.StatusNoContent)
+			case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/containers/"+cid+"/json"):
+				switch inspectCalls.Add(1) {
+				case 1:
+					writeContainerInspect(t, w, WithContainerState(dockerContainer.State{Running: false}), cid)
+				case 2:
+					http.Error(w, "transient daemon error", http.StatusInternalServerError)
+				default:
+					writeContainerNotFound(w)
+				}
+			case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/containers/"+cid):
+				w.WriteHeader(http.StatusNoContent)
+			default:
+				http.Error(w, "unexpected request", http.StatusNotFound)
+			}
+		}))
+		defer server.Close()
+		client := newStopDockerClient(t, server)
+		require.NoError(t, client.StopContainer(container, 50*time.Millisecond))
+		require.GreaterOrEqual(t, inspectCalls.Load(), int32(3))
+	})
+
+	t.Run("auto-remove container that ignores stop signal is force killed", func(t *testing.T) {
+		container := MockContainer(WithContainerState(dockerContainer.State{Running: true}))
+		container.containerInfo.HostConfig.AutoRemove = true
+		cid := container.ContainerInfo().ID
+		var killed atomic.Bool
+		var killSignals []string
+		var removeCalls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/containers/"+cid+"/kill"):
+				signal := r.URL.Query().Get("signal")
+				killSignals = append(killSignals, signal)
+				if signal == "SIGKILL" {
+					killed.Store(true)
+				}
+				w.WriteHeader(http.StatusNoContent)
+			case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/containers/"+cid+"/json"):
+				if killed.Load() {
+					writeContainerNotFound(w)
+				} else {
+					writeContainerInspect(t, w, WithContainerState(dockerContainer.State{Running: true}), cid)
+				}
+			case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/containers/"+cid):
+				removeCalls.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+			default:
+				http.Error(w, "unexpected request", http.StatusNotFound)
+			}
+		}))
+		defer server.Close()
+		client := newStopDockerClient(t, server)
+		require.NoError(t, client.StopContainer(container, 20*time.Millisecond))
+		require.Equal(t, []string{"SIGTERM", "SIGKILL"}, killSignals)
+		require.Zero(t, removeCalls.Load())
+	})
+
 	t.Run("unexpected inspect error during removal wait is returned", func(t *testing.T) {
 		container := MockContainer(WithContainerState(dockerContainer.State{Running: true}))
 		cid := container.ContainerInfo().ID

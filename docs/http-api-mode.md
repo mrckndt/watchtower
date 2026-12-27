@@ -47,3 +47,7 @@ In order to update only certain images, the image names can be provided as URL q
 ```bash
 curl -H "Authorization: Bearer mytoken" localhost:8080/v1/update?image=foo/bar,foo/baz
 ```
+
+Empty `image` values are ignored; if no image names remain, the request behaves like an update without an `image` filter.
+
+On `SIGINT` or `SIGTERM`, the API stops accepting new requests and waits for an active update request to finish before Watchtower exits cleanly.

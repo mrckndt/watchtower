@@ -50,7 +50,12 @@ func (handle *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 
 	var images []string
 	for _, image := range r.URL.Query()["image"] {
-		images = append(images, strings.Split(image, ",")...)
+		for candidate := range strings.SplitSeq(image, ",") {
+			candidate = strings.TrimSpace(candidate)
+			if candidate != "" {
+				images = append(images, candidate)
+			}
+		}
 	}
 
 	chanValue, acquired := handle.acquireLock(r.Context(), len(images) > 0)

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/mrckndt/watchtower/internal/flags"
 	"github.com/mrckndt/watchtower/pkg/container"
 	tp "github.com/mrckndt/watchtower/pkg/types"
+	log "github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
@@ -49,12 +51,15 @@ func indexOfEvent(events []string, wanted string) int {
 
 type fakeClient struct {
 	mocks.MockClient
-	containers []tp.Container
-	listErr    error
-	pingErr    error
-	pingCalls  atomic.Int32
-	listCalls  atomic.Int32
-	closeCalls atomic.Int32
+	containers  []tp.Container
+	listErr     error
+	pingErr     error
+	listGate    <-chan struct{}
+	listGateAt  int32
+	listStarted chan<- struct{}
+	pingCalls   atomic.Int32
+	listCalls   atomic.Int32
+	closeCalls  atomic.Int32
 }
 
 func newFakeClient(containers []tp.Container, keepContainer string) *fakeClient {
@@ -68,7 +73,16 @@ func newFakeClient(containers []tp.Container, keepContainer string) *fakeClient 
 }
 
 func (c *fakeClient) ListContainers(tp.Filter) ([]tp.Container, error) {
-	c.listCalls.Add(1)
+	calls := c.listCalls.Add(1)
+	if c.listGate != nil && (c.listGateAt == 0 || calls >= c.listGateAt) {
+		if c.listStarted != nil {
+			select {
+			case c.listStarted <- struct{}{}:
+			default:
+			}
+		}
+		<-c.listGate
+	}
 	if c.listErr != nil {
 		return nil, c.listErr
 	}
@@ -122,27 +136,45 @@ func (n *fakeNotifier) Close() {
 }
 
 type fakeAPI struct {
-	recorder         *eventRecorder
-	startErr         error
-	shutdownErr      error
-	done             chan struct{}
-	closeDoneOnce    sync.Once
-	started          atomic.Bool
-	registerFuncs    []string
-	registerHandlers []string
-	shutdownErrSeen  error
+	recorder              *eventRecorder
+	startErr              error
+	shutdownErr           error
+	failShutdownOnTimeout bool
+	done                  chan struct{}
+	closeDoneOnce         sync.Once
+	started               atomic.Bool
+	registerFuncs         []string
+	registerHandlers      []string
+	shutdownErrSeen       error
+	shutdownHadDeadline   atomic.Bool
+	shutdownStarted       chan<- struct{}
+	mu                    sync.Mutex
+	funcHandlers          map[string]http.HandlerFunc
 }
 
 func newFakeAPI(recorder *eventRecorder) *fakeAPI {
-	return &fakeAPI{recorder: recorder, done: make(chan struct{})}
+	return &fakeAPI{
+		recorder:     recorder,
+		done:         make(chan struct{}),
+		funcHandlers: map[string]http.HandlerFunc{},
+	}
 }
 
-func (a *fakeAPI) RegisterFunc(path string, _ http.HandlerFunc) {
+func (a *fakeAPI) RegisterFunc(path string, fn http.HandlerFunc) {
+	a.mu.Lock()
 	a.registerFuncs = append(a.registerFuncs, path)
+	a.funcHandlers[path] = fn
+	a.mu.Unlock()
 }
 
 func (a *fakeAPI) RegisterHandler(path string, _ http.Handler) {
 	a.registerHandlers = append(a.registerHandlers, path)
+}
+
+func (a *fakeAPI) handlerFor(path string) http.HandlerFunc {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.funcHandlers[path]
 }
 
 func (a *fakeAPI) Start(bool) error {
@@ -165,9 +197,21 @@ func (a *fakeAPI) Err() error {
 	return nil
 }
 
-func (a *fakeAPI) Shutdown(context.Context) error {
+func (a *fakeAPI) Shutdown(ctx context.Context) error {
 	a.recorder.add("api-shutdown")
+	_, hasDeadline := ctx.Deadline()
+	a.shutdownHadDeadline.Store(hasDeadline)
+	if a.shutdownStarted != nil {
+		select {
+		case a.shutdownStarted <- struct{}{}:
+		default:
+		}
+	}
 	a.closeDoneOnce.Do(func() { close(a.done) })
+	if a.failShutdownOnTimeout && hasDeadline {
+		a.shutdownErrSeen = context.DeadlineExceeded
+		return context.DeadlineExceeded
+	}
 	a.shutdownErrSeen = a.shutdownErr
 	return a.shutdownErr
 }
@@ -427,6 +471,148 @@ func TestAPIProbeHTTPHandler(t *testing.T) {
 		require.Error(t, err)
 		require.Less(t, time.Since(start), time.Second)
 	})
+}
+
+func TestDaemonCleanShutdownWaitsForLongRunningUpdate(t *testing.T) {
+	recorder := &eventRecorder{}
+	client := newFakeClient(nil, "")
+	gate := make(chan struct{})
+	listStarted := make(chan struct{}, 1)
+	client.listGate = gate
+	client.listGateAt = 2
+	client.listStarted = listStarted
+	notifier := &fakeNotifier{recorder: recorder}
+	api := newFakeAPI(recorder)
+	api.failShutdownOnTimeout = true
+	shutdownStarted := make(chan struct{}, 1)
+	api.shutdownStarted = shutdownStarted
+	cmd := newTestCommand(t, testDeps(client, notifier, api, nil),
+		"--schedule", "@every 1h",
+		"--http-api-update",
+		"--http-api-token", "token",
+	)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	var execWG sync.WaitGroup
+	execWG.Go(func() {
+		done <- cmd.ExecuteContext(ctx)
+	})
+
+	deadline := time.Now().Add(time.Second)
+	for !api.started.Load() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	require.True(t, api.started.Load(), "API did not start")
+	handler := api.handlerFor("/v1/update")
+	require.NotNil(t, handler)
+
+	requestDone := make(chan struct{})
+	var requestWG sync.WaitGroup
+	requestWG.Go(func() {
+		defer close(requestDone)
+		req := httptest.NewRequest(http.MethodPost, "/v1/update", nil)
+		handler(httptest.NewRecorder(), req)
+	})
+	select {
+	case <-listStarted:
+	case <-time.After(time.Second):
+		close(gate)
+		t.Fatal("update request did not start an update")
+	}
+
+	cancel()
+	select {
+	case <-shutdownStarted:
+	case <-time.After(time.Second):
+		close(gate)
+		t.Fatal("API shutdown did not start")
+	}
+	hadDeadline := api.shutdownHadDeadline.Load()
+	select {
+	case err := <-done:
+		close(gate)
+		t.Fatalf("command returned before active update finished: %v", err)
+	default:
+	}
+
+	close(gate)
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(time.Second):
+		t.Fatal("command did not stop after active update finished")
+	}
+	execWG.Wait()
+	<-requestDone
+	requestWG.Wait()
+
+	require.NoError(t, err)
+	require.False(t, hadDeadline, "API shutdown must not apply a fixed timeout that aborts an active update")
+	require.Equal(t, int32(1), client.closeCalls.Load())
+	require.GreaterOrEqual(t, notifier.closeCalls.Load(), int32(1))
+}
+
+func TestSignalDuringDockerReadinessExitsCleanly(t *testing.T) {
+	for _, args := range [][]string{{"--run-once"}, {"--health-check"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			recorder := &eventRecorder{}
+			client := newFakeClient(nil, "")
+			client.pingErr = errors.New("docker unavailable")
+			notifier := &fakeNotifier{recorder: recorder}
+			api := newFakeAPI(recorder)
+			cmd := newTestCommand(t, testDeps(client, notifier, api, nil), args...)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			require.NoError(t, cmd.ExecuteContext(ctx))
+			require.GreaterOrEqual(t, client.pingCalls.Load(), int32(1))
+			require.Equal(t, int32(1), client.closeCalls.Load())
+			require.GreaterOrEqual(t, notifier.closeCalls.Load(), int32(1))
+		})
+	}
+}
+
+func TestMetricsOnlyAPIStartupMessage(t *testing.T) {
+	origOut := log.StandardLogger().Out
+	origLevel := log.StandardLogger().Level
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	log.SetLevel(log.InfoLevel)
+	defer func() {
+		log.SetOutput(origOut)
+		log.SetLevel(origLevel)
+	}()
+
+	recorder := &eventRecorder{}
+	client := newFakeClient(nil, "")
+	notifier := &fakeNotifier{recorder: recorder}
+	api := newFakeAPI(recorder)
+	cmd := newTestCommand(t, testDeps(client, notifier, api, nil),
+		"--schedule", "@every 1h",
+		"--http-api-metrics",
+		"--http-api-token", "token",
+	)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.NoError(t, cmd.ExecuteContext(ctx))
+	require.Contains(t, buf.String(), "The HTTP API is enabled at :8080.")
+}
+
+func TestNotifyUpgradeCommandRejectedWithGuidance(t *testing.T) {
+	recorder := &eventRecorder{}
+	client := newFakeClient(nil, "")
+	notifier := &fakeNotifier{recorder: recorder}
+	api := newFakeAPI(recorder)
+	cmd := newTestCommand(t, testDeps(client, notifier, api, nil), "notify-upgrade", "--run-once")
+
+	err := cmd.ExecuteContext(context.Background())
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "notify-upgrade")
+	require.Contains(t, err.Error(), "WATCHTOWER_NOTIFICATION_URL")
+	require.Zero(t, client.listCalls.Load())
+	require.Zero(t, notifier.closeCalls.Load())
 }
 
 func TestWaitForDockerReadyRetries(t *testing.T) {

@@ -92,9 +92,9 @@ func (c Container) Name() string {
 }
 
 // ImageID returns the ID of the Docker image that was used to start the
-// container. May cause nil dereference if imageInfo is not set!
+// container, or an empty string when image information is unavailable.
 func (c Container) ImageID() wt.ImageID {
-	return wt.ImageID(c.imageInfo.ID)
+	return c.SafeImageID()
 }
 
 // SafeImageID returns the ID of the Docker image that was used to start the container if available,

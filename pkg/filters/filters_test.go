@@ -256,6 +256,17 @@ func TestFilterByImageEmptySlice(t *testing.T) {
 	container.AssertExpectations(t)
 }
 
+func TestFilterByImageIgnoresEmptyValuesAndNormalizesTags(t *testing.T) {
+	container := new(mocks.FilterableContainer)
+	container.On("ImageName").Return("localhost:5000/team/app:latest")
+
+	assert.True(t, FilterByImage([]string{""}, NoFilter)(container))
+	assert.True(t, FilterByImage([]string{"", "localhost:5000/team/app:1.2"}, NoFilter)(container))
+	assert.True(t, FilterByImage([]string{"localhost:5000/team/app@sha256:abc"}, NoFilter)(container))
+	assert.False(t, FilterByImage([]string{"", "other"}, NoFilter)(container))
+	container.AssertExpectations(t)
+}
+
 func TestBuildFilter(t *testing.T) {
 	names := []string{"test", "valid"}
 

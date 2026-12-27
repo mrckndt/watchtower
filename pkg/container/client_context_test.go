@@ -17,10 +17,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type deadlineEntry struct {
+	path     string
+	deadline time.Time
+}
+
 type deadlineTransport struct {
-	base   http.RoundTripper
-	mu     sync.Mutex
-	byPath map[string]time.Time
+	base    http.RoundTripper
+	mu      sync.Mutex
+	byPath  map[string]time.Time
+	entries []deadlineEntry
 }
 
 func (t *deadlineTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -30,6 +36,7 @@ func (t *deadlineTransport) RoundTrip(req *http.Request) (*http.Response, error)
 		t.byPath = map[string]time.Time{}
 	}
 	t.byPath[req.URL.Path] = deadline
+	t.entries = append(t.entries, deadlineEntry{path: req.URL.Path, deadline: deadline})
 	t.mu.Unlock()
 	return t.base.RoundTrip(req)
 }
@@ -38,6 +45,12 @@ func (t *deadlineTransport) deadlineFor(path string) time.Time {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.byPath[path]
+}
+
+func (t *deadlineTransport) entriesSnapshot() []deadlineEntry {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]deadlineEntry(nil), t.entries...)
 }
 
 func httpClientWithDeadlineRecording(server *httptest.Server) (*http.Client, *deadlineTransport) {
@@ -158,4 +171,17 @@ func TestStartContainerNegotiatesAPIVersionBeforeBranching(t *testing.T) {
 	remaining := time.Until(pingDeadline)
 	require.Greater(t, remaining, 0*time.Second)
 	require.LessOrEqual(t, remaining, 30*time.Second)
+
+	entries := deadlines.entriesSnapshot()
+	require.Len(t, entries, 6)
+	for _, entry := range entries {
+		if entry.path == "/_ping" {
+			continue
+		}
+		require.True(t, entry.deadline.After(pingDeadline),
+			"request %s reused the ping context deadline", entry.path)
+		requestRemaining := time.Until(entry.deadline)
+		require.Greater(t, requestRemaining, 0*time.Second)
+		require.LessOrEqual(t, requestRemaining, 30*time.Second)
+	}
 }

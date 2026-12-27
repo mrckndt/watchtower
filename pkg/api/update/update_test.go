@@ -36,6 +36,30 @@ func TestHandlerSingleRun(t *testing.T) {
 	require.Len(t, lock, 1)
 }
 
+func TestHandlerIgnoresEmptyImageQueryValues(t *testing.T) {
+	lock := make(chan bool, 1)
+	lock <- true
+	var got [][]string
+	handler := New(func(images []string) {
+		got = append(got, images)
+	}, lock)
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/update?image=", nil)
+	rec := httptest.NewRecorder()
+	handler.Handle(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Len(t, got, 1)
+	require.Empty(t, got[0])
+
+	req = httptest.NewRequest(http.MethodPost, "/v1/update?image=foo/bar,,foo/baz,", nil)
+	rec = httptest.NewRecorder()
+	handler.Handle(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Len(t, got, 2)
+	require.Equal(t, []string{"foo/bar", "foo/baz"}, got[1])
+	require.Len(t, lock, 1)
+}
+
 func TestHandlerBlockingWithImages(t *testing.T) {
 	lock := make(chan bool, 1)
 	called := make(chan []string, 1)

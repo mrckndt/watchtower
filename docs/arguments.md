@@ -239,6 +239,12 @@ Environment Variable: WATCHTOWER_DISABLE_CONTAINERS
              Default: ""
 ```
 
+## Digest-pinned images
+Images referenced by a digest (for example `repo@sha256:...` or `repo:tag@sha256:...`) or by a bare digest
+(`sha256:...` or `sha512:...`) are treated as pinned. Watchtower does not perform a HEAD request or pull for pinned
+references; in normal mode (including `--monitor-only`) the container is reported as `Skipped` with a pinned-image
+message. With `--no-pull`, Watchtower only compares local image IDs and does not reject the reference as pinned.
+
 ## Without updating containers
 Will only monitor for new images, send notifications and invoke
 the [pre-check/post-check hooks](lifecycle-hooks.md), but will __not__ update the
@@ -272,8 +278,9 @@ Environment Variable: WATCHTOWER_LABEL_TAKE_PRECEDENCE
 ```
 
 ## Without restarting containers
-Do not restart containers after updating. This option can be useful when the start of the containers
-is managed by an external system such as systemd.
+Do not stop, remove, or recreate containers. Watchtower still scans containers and reports stale images as
+`Stale`, but performs no container replacement or cleanup image removal. This option is useful when container
+lifecycle is managed by an external system such as systemd.
 ```text
             Argument: --no-restart
 Environment Variable: WATCHTOWER_NO_RESTART
