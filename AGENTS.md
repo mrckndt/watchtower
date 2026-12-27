@@ -7,7 +7,7 @@
 - Run tests: `go test ./...`
 - Apply modernizations: `go fix ./...`
 - Lint / format: `golangci-lint run`
-- Check: `test -z "$(gofmt -l .)"`, `go fix -diff ./...`, `go vet ./...`, `go test -race -shuffle=on ./...`
+- Check: `test -z "$(gofmt -l .)"`, `go fix -diff ./...`, `go vet ./...`, `go mod tidy -diff`, `go mod verify`, `go build ./...`, `go test -race -shuffle=on ./...`
 
 ## Code style
 
